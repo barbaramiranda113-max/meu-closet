@@ -268,3 +268,8 @@ input[type=range]{width:100%;height:34px;accent-color:var(--rosa-forte);touch-ac
   .tabbar button b{font-size:9.5px}
   .grid{gap:8px}
 }
+
+/* modo teste */
+.demobar{display:flex;align-items:center;justify-content:space-between;gap:8px;background:#e8f7ff;border-bottom:3px solid var(--preto);padding:6px 12px;font-size:13px;font-weight:700;flex:0 0 auto}
+.demobar[hidden]{display:none}
+.demobar .small-t{min-height:38px;padding:4px 12px;font-size:13px;border-width:2px;background:#fff}

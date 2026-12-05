@@ -182,7 +182,14 @@ function render() {
   if (S.tab === 'lavanderia') renderLaundry();
   if (S.tab === 'semana') renderWeek();
 }
+function renderDemoBar() {
+  const bar = $('#demoBar'); if (!bar) return;
+  const n = S.items.filter(i => i.demo).length;
+  bar.hidden = !n;
+  if (n) bar.innerHTML = `<span>🧪 <b>Modo teste:</b> ${n} peças de exemplo</span><button class="btn small-t" id="demo-off">Sair do teste</button>`;
+}
 function renderStats() {
+  renderDemoBar();
   const sujas = S.items.filter(i => i.status === 'suja').length;
   const lav = S.items.filter(i => i.status === 'lavando').length;
   $('#stats').innerHTML = `<b>${S.items.length}</b> peças${sujas || lav ? ` <span class="nw">🧺 <b>${sujas}</b>${lav ? ` 🫧 <b>${lav}</b>` : ''}</span>` : ''}`;
@@ -201,7 +208,7 @@ function renderCloset() {
   if (!list.length) {
     $('#closetGrid').innerHTML = S.items.length
       ? `<div class="empty"><span class="big">🔍</span>Nada por aqui com esse filtro.</div>`
-      : `<div class="empty"><span class="big">👗</span>Seu closet está vazio!<br>Toque no <b>＋</b> e tire foto de uma peça.<br><small>Pode ser em cima da cama, do chão, em qualquer fundo — eu recorto pra você.</small></div>`;
+      : `<div class="empty"><span class="big">👗</span>Seu closet está vazio!<br>Toque no <b>＋</b> e tire foto de uma peça.<br><small>Pode ser em cima da cama, do chão, em qualquer fundo — eu recorto pra você.</small><br><button class="btn yellow" id="demo-go" style="margin-top:16px">🧪 Ver com peças de exemplo</button></div>`;
     return;
   }
   $('#closetGrid').innerHTML = list.map(it => `
@@ -720,6 +727,57 @@ $('#weekDays').addEventListener('click', async e => {
   }
 });
 
+// ---------------------------------------------------------------- modo teste (peças de exemplo)
+async function startDemo() {
+  if (S.items.some(i => i.demo)) { toast('O modo teste já está ligado'); return; }
+  toast('Carregando exemplos…');
+  let list;
+  try { list = await (await fetch('demo/demo.json')).json(); }
+  catch { toast('Preciso de internet pra carregar os exemplos 😢'); return; }
+  const made = [];
+  let k = 0;
+  for (const m of list) {
+    const { img, ...rest } = m;
+    const blob = await (await fetch(img)).blob();
+    const it = { ...rest, id: uid(), createdAt: Date.now() + k++, image: blob, demo: true };
+    if (it.name === 'Camiseta preta' || it.name === 'Calça jeans') { it.status = 'suja'; it.wornCount = 2; it.lastWorn = todayIso(); }
+    if (it.name === 'Shorts bege') it.status = 'lavando';
+    if (it.name === 'Blusa amarela') it.wornCount = 3;
+    await db.put('items', it); S.items.push(it); made.push(it);
+  }
+  const by = (n) => made.find(i => i.name === n)?.id;
+  const lookIds = [by('Blusa rosa'), by('Calça jeans'), by('Sapato vermelho')].filter(Boolean);
+  const look = { id: uid(), name: 'Look de exemplo', itemIds: lookIds, createdAt: Date.now(), demo: true };
+  await db.put('looks', look); S.looks.unshift(look);
+  const d1 = isoDate(addDays(new Date(), 1)), d2 = isoDate(addDays(new Date(), 2));
+  if (!S.plan[d1]) S.plan[d1] = { itemIds: lookIds, name: 'Look de exemplo', used: false, demo: true };
+  if (!S.plan[d2]) S.plan[d2] = { itemIds: [by('Vestido verde'), by('Sapato vermelho')].filter(Boolean), name: 'Passeio', used: false, demo: true };
+  await savePlan();
+  if (!Object.keys(S.outfit).length) { for (const id of lookIds) { const sl = catById(byId(id).category).slot; if (sl) S.outfit[sl] = id; } saveOutfit(); }
+  applyOutfit(); showTab('closet'); toast('🧪 Modo teste ligado! Dê uma volta pelas abas');
+}
+async function stopDemo() {
+  const ok = await confirmSheet('Sair do modo teste?', 'As peças de exemplo, o look e os dias de exemplo serão apagados. Suas peças de verdade continuam.', 'Apagar exemplos');
+  if (!ok) return;
+  const ids = new Set(S.items.filter(i => i.demo).map(i => i.id));
+  for (const id of ids) await db.del('items', id);
+  S.items = S.items.filter(i => !ids.has(i.id));
+  for (const l of S.looks.filter(l => l.demo)) await db.del('looks', l.id);
+  S.looks = S.looks.filter(l => !l.demo);
+  for (const l of S.looks) { const n = l.itemIds.filter(x => !ids.has(x)); if (n.length !== l.itemIds.length) { l.itemIds = n; await db.put('looks', l); } }
+  for (const k of Object.keys(S.plan)) {
+    if (S.plan[k].demo) delete S.plan[k];
+    else S.plan[k].itemIds = S.plan[k].itemIds.filter(x => !ids.has(x));
+  }
+  await savePlan();
+  for (const sl of Object.keys(S.outfit)) if (ids.has(S.outfit[sl])) delete S.outfit[sl];
+  saveOutfit(); applyOutfit(); showTab('closet'); toast('Exemplos apagados 🧹');
+}
+document.addEventListener('click', e => {
+  if (e.target.closest('#demo-go')) startDemo();
+  else if (e.target.closest('#demo-off')) stopDemo();
+});
+
 // ---------------------------------------------------------------- menu / backup
 $('#menuBtn').addEventListener('click', async () => {
   const last = await db.getKV('lastBackup');
@@ -728,6 +786,7 @@ $('#menuBtn').addEventListener('click', async () => {
     <div class="row-actions" style="flex-direction:column;align-items:stretch">
       <button class="btn primary" id="bk-out">💾 Fazer backup (salvar no Drive/Arquivos)</button>
       <button class="btn" id="bk-in">📂 Restaurar de um backup</button>
+      <button class="btn yellow" id="bk-demo">🧪 ${S.items.some(i => i.demo) ? 'Sair do modo teste' : 'Modo teste (peças de exemplo)'}</button>
       <button class="btn danger" id="bk-wipe">🗑️ Apagar tudo e recomeçar</button>
     </div>
     <p class="hint">Dica: para instalar como app, abra no navegador do celular e use “Adicionar à tela inicial”.</p>`, sh => {
@@ -751,6 +810,7 @@ $('#menuBtn').addEventListener('click', async () => {
       } catch (err) { console.error(err); toast('Não consegui fazer o backup 😢'); }
     });
     $('#bk-in', sh).addEventListener('click', () => $('#importInput').click());
+    $('#bk-demo', sh).addEventListener('click', () => { const on = S.items.some(i => i.demo); closeSheet(); on ? stopDemo() : startDemo(); });
     $('#bk-wipe', sh).addEventListener('click', async () => {
       closeSheet();
       if (!(await confirmSheet('Apagar tudo?', 'Todas as peças, looks e medidas serão apagados deste aparelho. Isso não dá pra desfazer.', 'Apagar tudo'))) return;
