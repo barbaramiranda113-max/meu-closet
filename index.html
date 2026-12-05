@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<title>Meu Closet</title>
+<meta name="theme-color" content="#ff7ab8">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="format-detection" content="telephone=no">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Meu Closet">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800&family=Pacifico&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div id="app">
+  <header class="top plaid">
+    <h1 class="logo">Meu Closet</h1>
+    <div id="stats" class="stats"></div>
+    <button id="menuBtn" class="icon-btn" aria-label="Menu">⚙️</button>
+  </header>
+
+  <main id="main">
+    <!-- CLOSET -->
+    <section id="tab-closet" class="tab">
+      <div id="installCard"></div>
+      <div class="chips" id="catChips"></div>
+      <div class="subfilters" id="statusChips"></div>
+      <div id="closetGrid" class="grid"></div>
+    </section>
+
+    <!-- EU -->
+    <section id="tab-eu" class="tab">
+      <div class="stage-slot" id="stageEu"></div>
+      <div class="panel">
+        <h2>Minhas medidas</h2>
+        <p class="hint">Use uma fita métrica. Quanto mais certinho, mais o bonequinho fica com a sua cara 💕</p>
+        <label class="field"><span>Meu nome</span><input type="text" id="pf-nome" placeholder="Como você quer ser chamada?"></label>
+        <div id="medidas" class="medidas"></div>
+        <details class="tips">
+          <summary>Onde medir cada coisa?</summary>
+          <ul>
+            <li><b>Busto:</b> volta inteira na parte mais cheia do peito.</li>
+            <li><b>Cintura:</b> parte mais fininha do tronco, acima do umbigo.</li>
+            <li><b>Quadril:</b> volta na parte mais larga, em cima do bumbum.</li>
+            <li><b>Ombros:</b> de uma ponta do ombro até a outra, por trás.</li>
+            <li><b>Braço:</b> volta no meio do braço de cima.</li>
+            <li><b>Coxa:</b> volta na parte mais grossa, logo abaixo do quadril.</li>
+            <li><b>Entrepernas:</b> do meio das pernas até o chão.</li>
+            <li><b>Pescoço:</b> volta na base do pescoço.</li>
+          </ul>
+        </details>
+      </div>
+      <div class="panel">
+        <h2>Minhas características</h2>
+        <div id="caracs"></div>
+      </div>
+    </section>
+
+    <!-- LOOKS -->
+    <section id="tab-looks" class="tab">
+      <div class="stage-slot" id="stageLooks"></div>
+      <div class="panel tight">
+        <div id="slotRows"></div>
+        <div class="row-actions">
+          <button class="btn primary" id="saveLook">💾 Salvar look</button>
+          <button class="btn" id="pickDay">📅 Usar num dia</button>
+          <button class="btn ghost" id="clearLook">Tirar tudo</button>
+        </div>
+      </div>
+      <div class="panel">
+        <h2>Meus looks</h2>
+        <div id="savedLooks" class="looks-list"></div>
+      </div>
+    </section>
+
+    <!-- LAVANDERIA -->
+    <section id="tab-lavanderia" class="tab">
+      <div id="laundryUrgent"></div>
+      <div class="row-actions">
+        <button class="btn primary" id="markDirty">🧺 Marcar peças pra lavar</button>
+      </div>
+      <div id="laundryGroups"></div>
+    </section>
+
+    <!-- SEMANA -->
+    <section id="tab-semana" class="tab">
+      <div class="week-nav">
+        <button class="btn small" id="weekPrev">‹</button>
+        <div id="weekTitle"></div>
+        <button class="btn small" id="weekNext">›</button>
+      </div>
+      <div id="weekDays"></div>
+    </section>
+  </main>
+
+  <nav class="tabbar" id="tabbar">
+    <button data-tab="closet" class="on"><span>👚</span><b>Closet</b></button>
+    <button data-tab="eu"><span>💁‍♀️</span><b>Eu</b></button>
+    <button data-tab="looks"><span>✨</span><b>Looks</b></button>
+    <button data-tab="lavanderia"><span>🧺</span><b>Lavanderia</b></button>
+    <button data-tab="semana"><span>📅</span><b>Semana</b></button>
+  </nav>
+
+  <button id="fab" class="fab" aria-label="Adicionar peça">＋</button>
+  <input type="file" id="fileInput" accept="image/*" multiple hidden>
+  <input type="file" id="camInput" accept="image/*" capture="environment" hidden>
+  <input type="file" id="importInput" accept="application/json,.json" hidden>
+</div>
+
+<!-- avatar (um só, muda de lugar conforme a aba) -->
+<div class="stage" id="stage">
+  <div id="avatarHost" class="avatar-host"></div>
+  <div class="stage-ui">
+    <button class="pill" data-turn="front">Frente</button>
+    <button class="pill" data-turn="side">Lado</button>
+    <button class="pill" data-turn="back">Costas</button>
+    <button class="pill" id="autoBtn">🔄</button>
+  </div>
+  <div class="stage-zoom">
+    <button class="pill" id="zoomIn">＋</button>
+    <button class="pill" id="zoomOut">－</button>
+  </div>
+  <div class="stage-note" id="stageNote"></div>
+</div>
+
+<div id="overlay" class="overlay" hidden>
+  <div class="sheet" id="sheet" role="dialog" aria-modal="true"></div>
+</div>
+<div id="toast" class="toast" hidden></div>
+
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
