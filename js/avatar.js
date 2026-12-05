@@ -481,7 +481,7 @@ export class AvatarView {
   // ---------- corpo ----------
   _buildBody(g, B) {
     const p = B.p, k = B.k;
-    const skin = new THREE.MeshStandardMaterial({ color: p.pele, roughness: 0.6, metalness: 0, emissive: new THREE.Color(p.pele).multiplyScalar(0.07) });
+    const skin = new THREE.MeshPhysicalMaterial({ color: p.pele, roughness: 0.52, metalness: 0, clearcoat: 0.32, clearcoatRoughness: 0.42, emissive: new THREE.Color(p.pele).multiplyScalar(0.08) });
     const skinDark = new THREE.MeshStandardMaterial({ color: new THREE.Color(p.pele).multiplyScalar(0.9), roughness: 0.8 });
 
     // tronco + pescoço
@@ -514,10 +514,24 @@ export class AvatarView {
       const shoulder = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 16), skin);
       shoulder.scale.setScalar(B.rS * 1.04); shoulder.position.set(s * B.P0[0], B.P0[1] - 0.004, 0);
       g.add(shoulder);
-      const hand = new THREE.Mesh(new THREE.SphereGeometry(1, 18, 14), skin);
-      hand.scale.set(0.030 * k, 0.055 * k, 0.017 * k);
-      hand.position.set(s * (B.P2[0] + 0.012), B.P2[1] - 0.048 * k, 0.004);
-      hand.rotation.z = s * 0.12;
+      // mão: palma + dedos + polegar (relaxada)
+      const hx = s * (B.P2[0] + 0.006), hy = B.P2[1] - 0.026 * k;
+      const hand = new THREE.Group();
+      const palm = new THREE.Mesh(new THREE.SphereGeometry(1, 18, 14), skin);
+      palm.scale.set(0.0255 * k, 0.031 * k, 0.0115 * k); hand.add(palm);
+      const fl = [0.040, 0.046, 0.043, 0.034];
+      for (let i = 0; i < 4; i++) {
+        const fx = (-0.0150 + i * 0.0100) * k * s * -1, r = 0.0050 * k;
+        const L1 = fl[i] * k * 0.52, L2 = fl[i] * k * 0.46;
+        const top = -0.022 * k;
+        const f1 = new THREE.Mesh(new THREE.CapsuleGeometry(r, L1, 4, 8), skin);
+        f1.position.set(fx, top - L1 / 2 - r * 0.6, 0.002); f1.rotation.x = 0.06; hand.add(f1);
+        const f2 = new THREE.Mesh(new THREE.CapsuleGeometry(r * 0.92, L2, 4, 8), skin);
+        f2.position.set(fx, top - L1 - L2 / 2 - r * 0.9, 0.006); f2.rotation.x = 0.28; hand.add(f2);
+      }
+      const th = new THREE.Mesh(new THREE.CapsuleGeometry(0.0055 * k, 0.022 * k, 4, 8), skin);
+      th.position.set(-s * 0.0215 * k, -0.010 * k, 0.004); th.rotation.z = -s * 0.50; th.rotation.x = 0.12; hand.add(th);
+      hand.position.set(hx, hy, 0.003); hand.rotation.z = s * 0.06;
       g.add(hand);
     }
 
@@ -603,6 +617,12 @@ export class AvatarView {
         x.beginPath(); x.arc(X(sx), Y(sy), (0.0006 + rnd() * 0.0006) * k * S, 0, TAU); x.fill();
       }
     }
+    for (const s of [1, -1]) { // luz nas maçãs do rosto
+      const cx2 = X(s * 0.050 * k), cy2 = Y(eyeY - 0.010 * k);
+      gr = x.createRadialGradient(cx2, cy2, 0, cx2, cy2, 0.022 * k * S);
+      gr.addColorStop(0, 'rgba(255,245,235,0.22)'); gr.addColorStop(1, 'rgba(255,245,235,0)');
+      x.fillStyle = gr; x.fillRect(cx2 - 0.024 * k * S, cy2 - 0.024 * k * S, 0.048 * k * S, 0.048 * k * S);
+    }
     // nariz
     const nTip = eyeY - 0.043 * k;
     for (const s of [1, -1]) {
@@ -641,10 +661,10 @@ export class AvatarView {
     x.quadraticCurveTo(...P(0.010, -0.0012), ...P(0, -0.0010)); x.quadraticCurveTo(...P(-0.010, -0.0012), ...q);
     x.closePath(); x.fillStyle = lipL; x.fill();
     gr = x.createRadialGradient(...P(0.0, -0.0065), 0, ...P(0.0, -0.0065), 0.011 * k * S);
-    gr.addColorStop(0, 'rgba(255,255,255,0.42)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+    gr.addColorStop(0, 'rgba(255,255,255,0.62)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
     x.save(); x.translate(0, 0); x.fillStyle = gr; x.fillRect(X(-0.012 * k), Y(my - 0.0020 * k), 0.024 * k * S, 0.016 * k * S); x.restore();
     x.strokeStyle = col(p.labios, 0.55, 0.9); x.lineWidth = 0.0011 * k * S; x.lineCap = 'round';
-    x.beginPath(); q = P(-mw / k - 0.0006, 0.0010); x.moveTo(q[0], q[1]); x.quadraticCurveTo(...P(0, -0.0012), ...P(mw / k + 0.0006, 0.0010)); x.stroke();
+    x.beginPath(); q = P(-mw / k - 0.0006, 0.0016); x.moveTo(q[0], q[1]); x.quadraticCurveTo(...P(0, -0.0024), ...P(mw / k + 0.0006, 0.0016)); x.stroke();
     // olhos
     const drawEye = (s) => {
       const ex = X(s * 0.0385 * k), ey = Y(eyeY);
@@ -663,7 +683,7 @@ export class AvatarView {
       x.fillStyle = '#f7f1ec'; x.fillRect(ex - 2 * w, ey - 2 * hh, 4 * w, 4 * hh);
       const ir = 1.12 * hh, ix = ex + s * 0.02 * w, iy = ey - 0.02 * hh;
       gr = x.createRadialGradient(ix, iy + 0.2 * ir, 0.1 * ir, ix, iy, ir);
-      gr.addColorStop(0, col(p.olhos, 1.9)); gr.addColorStop(0.62, col(p.olhos, 1.05)); gr.addColorStop(1, col(p.olhos, 0.45));
+      gr.addColorStop(0, col(p.olhos, 2.5)); gr.addColorStop(0.55, col(p.olhos, 1.25)); gr.addColorStop(0.9, col(p.olhos, 0.7)); gr.addColorStop(1, col(p.olhos, 0.28));
       x.fillStyle = gr; x.beginPath(); x.arc(ix, iy, ir, 0, TAU); x.fill();
       x.fillStyle = '#080404'; x.beginPath(); x.arc(ix, iy, 0.46 * ir, 0, TAU); x.fill();
       x.fillStyle = 'rgba(255,255,255,0.95)'; x.beginPath(); x.arc(ix - 0.34 * ir, iy - 0.40 * ir, 0.24 * ir, 0, TAU); x.fill();
@@ -688,8 +708,9 @@ export class AvatarView {
       }
       // cílios
       x.lineWidth = 0.0009 * k * S;
-      for (let i = 0; i < 6; i++) {
-        const u = 0.30 + i * 0.13, bx = ex + s * (-w + 2 * w * u), by = ey - 1.32 * hh * Math.sin(Math.PI * Math.min(1, u * 0.95)) + 0.06 * hh;
+      x.lineWidth = 0.0013 * k * S;
+      for (let i = 0; i < 8; i++) {
+        const u = 0.22 + i * 0.10, bx = ex + s * (-w + 2 * w * u), by = ey - 1.32 * hh * Math.sin(Math.PI * Math.min(1, u * 0.95)) + 0.06 * hh;
         x.beginPath(); x.moveTo(bx, by); x.lineTo(bx + s * 0.22 * hh, by - 0.40 * hh); x.stroke();
       }
       // linha inferior suave
@@ -739,7 +760,7 @@ export class AvatarView {
       uv[i * 2 + 1] = 1 - (h.yTop - pos.getY(i)) / h.Hh;
     }
     geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-    const mat = new THREE.MeshStandardMaterial({ map: this._faceTexture(B), transparent: true, roughness: 0.55, metalness: 0,
+    const mat = new THREE.MeshPhysicalMaterial({ map: this._faceTexture(B), transparent: true, roughness: 0.52, metalness: 0, clearcoat: 0.32, clearcoatRoughness: 0.42,
       emissive: new THREE.Color(B.p.pele).multiplyScalar(0.07), polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, depthWrite: false });
     const face = new THREE.Mesh(geo, mat); face.renderOrder = 2;
     g.add(face);
@@ -749,15 +770,15 @@ export class AvatarView {
     const p = B.p, h = B.head, k = B.k;
     const vol = p.cabeloTextura || 0;
     const base = new THREE.Color(p.cabelo);
-    const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.40, metalness: 0.12, side: THREE.DoubleSide });
+    const mat = new THREE.MeshPhysicalMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.34, metalness: 0.10, clearcoat: 0.55, clearcoatRoughness: 0.28, side: THREE.DoubleSide });
     // fios: variação sutil de brilho (dá cara de cabelo, não de plástico)
     const strand = (geo, sheen = 0) => {
       const pos = geo.getAttribute('position'), col = new Float32Array(pos.count * 3);
       for (let i = 0; i < pos.count; i++) {
         const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
         const n = 0.5 + 0.5 * Math.sin(x * 310 + y * 33 + z * 170) * Math.cos(x * 90 - z * 140 + y * 9);
-        const f = 0.78 + 0.46 * n + sheen * Math.max(0, Math.sin(y * 22 + 1.2)) * 0.25;
-        col[i * 3] = base.r * f * 1.0 + 0.012; col[i * 3 + 1] = base.g * f * 1.0 + 0.010; col[i * 3 + 2] = base.b * f * 1.0 + 0.010;
+        const f = 0.70 + 0.62 * n + sheen * Math.max(0, Math.sin(y * 22 + 1.2)) * 0.32;
+        col[i * 3] = base.r * f + 0.003 + 0.016 * n * n; col[i * 3 + 1] = base.g * f + 0.002 + 0.010 * n * n; col[i * 3 + 2] = base.b * f + 0.002 + 0.006 * n * n;
       }
       geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
       return geo;
