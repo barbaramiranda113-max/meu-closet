@@ -3,6 +3,8 @@ import * as THREE from '../vendor/three.module.min.js';
 import { catById } from './data.js';
 
 const TAU = Math.PI * 2;
+const CLOTHES_RE = /shirt|top|blouse|pant|jean|trouser|short|skirt|dress|jacket|coat|hoodie|sweater|shoe|boot|sneaker|footwear|cloth|outfit|bottom|sock|bra|underwear|garment|wear|camisa|calca|saia|vestido|sapato/i;
+const EXCL_FIT_RE = /hair|lash|brow|eye|teeth|tongue|cabelo/i;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const lerp = (a, b, t) => a + (b - a) * t;
 const smooth = (t) => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); };
@@ -415,7 +417,7 @@ export class AvatarView {
   }
 
   // ---------- dados ----------
-  setProfile(p) { this.profile = { ...p }; this._schedule(); }
+  setProfile(p) { this.profile = { ...p }; if (this.custom) this._normalizeCustom(); this._schedule(); }
   setOutfit(outfit) { this.outfit = { ...outfit }; this._schedule(); }
   _schedule() {
     if (this._pending) return;
@@ -452,12 +454,19 @@ export class AvatarView {
     if (!this.profile) return;
     this._token = (this._token || 0) + 1;
     const token = this._token;
-    const body = computeBody(this.profile);
-    const g = new THREE.Group();
-    this._buildBody(g, body);
     const worn = Object.entries(this.outfit).filter(([, it]) => it && it.image);
     const hasSlot = (s) => !!this.outfit[s];
-    this._buildUnderwear(g, body, hasSlot);
+    const g = new THREE.Group();
+    let body;
+    if (this.custom) {
+      this._applyPartVisibility(worn.length > 0);
+      body = computeBody(this._customFit());
+      g.add(this.custom.holder);
+    } else {
+      body = computeBody(this.profile);
+      this._buildBody(g, body);
+      this._buildUnderwear(g, body, hasSlot);
+    }
     for (const [slot, item] of worn) {
       const tx = await this._texFor(item);
       if (token !== this._token) return;
@@ -468,14 +477,158 @@ export class AvatarView {
     // troca
     if (this.group) { this.root.remove(this.group); this._dispose(this.group); }
     this.group = g; this.root.add(g);
+    if (this.custom) this._customVisible = true;
     this.resize();
   }
 
   _dispose(obj) {
+    const keep = this.custom && this.custom.holder;
     obj.traverse(o => {
+      if (keep) { let q = o; while (q) { if (q === keep) return; q = q.parent; } }
       if (o.geometry) o.geometry.dispose();
       if (o.material) { (Array.isArray(o.material) ? o.material : [o.material]).forEach(m => { if (m.map && !m.map.__keep) { } m.dispose(); }); }
     });
+  }
+
+  // ---------- avatar 3D importado (.glb) ----------
+  async setCustomModel(buffer, hiddenParts = null) {
+    const { GLTFLoader } = await import('../vendor/GLTFLoader.js');
+    const gltf = await new GLTFLoader().parseAsync(buffer, '');
+    const root = gltf.scene;
+    const parts = [];
+    root.traverse(o => {
+      if (o.isMesh || o.isSkinnedMesh) {
+        o.frustumCulled = false;
+        if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach(m => { m.envMapIntensity = 0.6; });
+        parts.push(o);
+      }
+    });
+    if (!parts.length) throw new Error('O arquivo não tem nenhum modelo 3D dentro.');
+    root.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(root, true);
+    const size = box.getSize(new THREE.Vector3());
+    if (!(size.y > 0)) throw new Error('Modelo vazio.');
+    const holder = new THREE.Group();
+    holder.add(root);
+    const ctr = box.getCenter(new THREE.Vector3());
+    const names = [];
+    parts.forEach((m, i) => { m.userData.partName = m.name || ('parte ' + (i + 1)); names.push(m); });
+    this.custom = {
+      holder, root, parts: names, baseBox: box, ctr, size,
+      hidden: new Set(hiddenParts || []), flip: false, auto: !hiddenParts,
+    };
+    this._normalizeCustom();
+    this._schedule();
+    return this.customParts();
+  }
+  clearCustomModel() {
+    if (this.custom) {
+      this.custom.holder.traverse(o => {
+        if (o.geometry) o.geometry.dispose();
+        if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach(m => { for (const k in m) if (m[k] && m[k].isTexture) m[k].dispose(); m.dispose(); });
+      });
+    }
+    this.custom = null; this._schedule();
+  }
+  _normalizeCustom() {
+    const c = this.custom; if (!c) return;
+    const hgt = (this.profile ? this.profile.altura : 165) / 100;
+    const sc = hgt / c.size.y;
+    c.holder.scale.setScalar(sc);
+    c.holder.position.set(-c.ctr.x * sc, -c.baseBox.min.y * sc, -c.ctr.z * sc);
+    c.holder.rotation.y = c.flip ? Math.PI : 0;
+    if (c.flip) c.holder.position.set(c.ctr.x * sc, -c.baseBox.min.y * sc, c.ctr.z * sc);
+    c.holder.updateMatrixWorld(true);
+  }
+  customParts() {
+    if (!this.custom) return [];
+    return this.custom.parts.map(m => ({ name: m.userData.partName, clothes: CLOTHES_RE.test(m.userData.partName), hidden: this.custom.hidden.has(m.userData.partName) }));
+  }
+  setPartHidden(name, hidden) {
+    if (!this.custom) return;
+    this.custom.auto = false;
+    hidden ? this.custom.hidden.add(name) : this.custom.hidden.delete(name);
+    this._schedule();
+  }
+  flipCustom() { if (!this.custom) return; this.custom.flip = !this.custom.flip; this._normalizeCustom(); this.dirty = true; this._schedule(); }
+  hiddenPartsList() { return this.custom ? [...this.custom.hidden] : []; }
+  // roupas do próprio modelo somem quando você veste uma peça do closet
+  _applyPartVisibility(dressed) {
+    const c = this.custom;
+    for (const m of c.parts) {
+      const n = m.userData.partName;
+      let hide = c.hidden.has(n);
+      if (c.auto && CLOTHES_RE.test(n) && dressed) hide = true;
+      m.visible = !hide;
+    }
+  }
+  // lê as medidas do modelo e ajusta o "molde" das roupas
+  _customFit() {
+    const c = this.custom, p = this.profile;
+    const key = c.parts.map(m => m.visible ? 1 : 0).join('') + '|' + p.altura + '|' + c.flip + '|' + p.busto + p.cintura + p.quadril + p.ombros;
+    if (c.fitKey === key && c.fitOut) return c.fitOut;
+    const ref = computeBody({ ...p });
+    c.holder.updateMatrixWorld(true);
+    const inv = new THREE.Matrix4();
+    if (c.holder.parent) { c.holder.parent.updateMatrixWorld(true); inv.copy(c.holder.parent.matrixWorld).invert(); }
+    const v = new THREE.Vector3();
+    const meshes = [];
+    for (const m of c.parts) {
+      if (!m.visible || EXCL_FIT_RE.test(m.userData.partName)) continue;
+      const pos = m.geometry.attributes.position; if (!pos) continue;
+      m.updateMatrixWorld(true);
+      const mat = new THREE.Matrix4().multiplyMatrices(inv, m.matrixWorld);
+      const arr = new Float32Array(pos.count * 3);
+      for (let i = 0; i < pos.count; i++) { v.fromBufferAttribute(pos, i).applyMatrix4(mat); arr[i * 3] = v.x; arr[i * 3 + 1] = v.y; arr[i * 3 + 2] = v.z; }
+      meshes.push({ arr, idx: m.geometry.index ? m.geometry.index.array : null, n: pos.count });
+    }
+    // corta o corpo numa altura y e devolve largura/profundidade do tronco (parte central)
+    const slice = (y) => {
+      const xs = [], zs = [];
+      const tri = (a, b, c2, arr) => {
+        const ya = arr[a * 3 + 1] - y, yb = arr[b * 3 + 1] - y, yc = arr[c2 * 3 + 1] - y;
+        if ((ya > 0 && yb > 0 && yc > 0) || (ya < 0 && yb < 0 && yc < 0)) return;
+        const edge = (i, j, yi, yj) => {
+          if ((yi > 0) === (yj > 0) && yi !== 0 && yj !== 0) return;
+          const t = yi === yj ? 0.5 : yi / (yi - yj);
+          const x = arr[i * 3] + (arr[j * 3] - arr[i * 3]) * t, z = arr[i * 3 + 2] + (arr[j * 3 + 2] - arr[i * 3 + 2]) * t;
+          // pontos ao longo da aresta para não deixar buracos em malhas pouco densas
+          xs.push(x); zs.push(z);
+        };
+        edge(a, b, ya, yb); edge(b, c2, yb, yc); edge(c2, a, yc, ya);
+      };
+      for (const m of meshes) {
+        if (m.idx) for (let i = 0; i < m.idx.length; i += 3) tri(m.idx[i], m.idx[i + 1], m.idx[i + 2], m.arr);
+        else for (let i = 0; i + 2 < m.n; i += 3) tri(i, i + 1, i + 2, m.arr);
+      }
+      if (!xs.length) return null;
+      // agrupa em "ilhas" no eixo x (corpo, braços separados); fica com a que contém o centro
+      const order = xs.map((_, i) => i).sort((i, j) => xs[i] - xs[j]);
+      const gap = 0.035 * ref.k;
+      const groups = []; let cur = [order[0]];
+      for (let q = 1; q < order.length; q++) {
+        if (xs[order[q]] - xs[order[q - 1]] > gap) { groups.push(cur); cur = []; }
+        cur.push(order[q]);
+      }
+      groups.push(cur);
+      let pick = groups[0], bd = 1e9;
+      for (const g of groups) { const lo = xs[g[0]], hi = xs[g[g.length - 1]]; const d = lo <= 0 && hi >= 0 ? 0 : Math.min(Math.abs(lo), Math.abs(hi)); if (d < bd || (d === bd && g.length > pick.length)) { bd = d; pick = g; } }
+      let z0 = 1e9, z1 = -1e9;
+      for (const i of pick) { z0 = Math.min(z0, zs[i]); z1 = Math.max(z1, zs[i]); }
+      return { w: xs[pick[pick.length - 1]] - xs[pick[0]], d: z1 - z0 };
+    };
+    // se o braço encostar no tronco, a largura sai exagerada: limita pela profundidade
+    const circ = (s, ratio) => { if (!s) return null; if (ratio) s = { w: Math.min(s.w, s.d / ratio), d: s.d }; const a = s.w / 2, b = Math.max(s.d / 2, a * 0.35); return 100 * Math.PI * (3 * (a + b) - Math.sqrt((3 * a + b) * (a + 3 * b))); };
+    const cl = (val, base, lo, hi) => val == null ? base : clamp(val, base * lo, base * hi);
+    const out = { ...p };
+    out.busto = cl(circ(slice(ref.yB), 0.74), p.busto, 0.75, 1.3);
+    out.cintura = cl(circ(slice(ref.yW), 0.66), p.cintura, 0.75, 1.35);
+    out.quadril = cl(circ(slice(ref.yHip), 0.72), p.quadril, 0.8, 1.3);
+    const sh = slice(ref.yS - 0.015 * ref.k);
+    if (sh) out.ombros = clamp(sh.w * 100, p.ombros * 0.8, p.ombros * 1.2);
+    c.fit = { busto: Math.round(out.busto), cintura: Math.round(out.cintura), quadril: Math.round(out.quadril), ombros: Math.round(out.ombros) };
+    c.fitKey = key; c.fitOut = out;
+    return out;
   }
 
   // ---------- corpo ----------

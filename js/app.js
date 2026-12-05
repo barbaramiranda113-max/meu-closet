@@ -129,6 +129,7 @@ async function initAvatar() {
     S.avatar = new AvatarView($('#avatarHost'));
     S.avatar.setProfile(S.profile);
     applyOutfit();
+    restoreGlb();
   } catch (err) {
     console.error(err);
     $('#avatarHost').innerHTML = '<div style="padding:30px;text-align:center;font-weight:800">Não consegui abrir o 3D neste aparelho 😢<br><small>Seu navegador precisa suportar WebGL.</small></div>';
@@ -483,6 +484,7 @@ function openItem(id) {
 // ---------------------------------------------------------------- EU
 function renderEu() {
   const p = S.profile;
+  renderGlb();
   $('#pf-nome').value = p.nome || '';
   $('#medidas').innerHTML = MEDIDAS.map(m => `
     <div class="med">
@@ -508,6 +510,65 @@ function renderEu() {
       <button data-toggle="colar" class="${p.colar ? 'on' : ''}">Colar</button>
       <button data-toggle="sardas" class="${p.sardas ? 'on' : ''}">Sardinhas</button>
     </div>`;
+}
+
+// ---------------------------------------------------------------- avatar 3D importado (.glb)
+function renderGlb() {
+  const box = $('#glbPanel'); if (!box) return;
+  const has = !!(S.avatar && S.avatar.custom);
+  const parts = has ? S.avatar.customParts() : [];
+  const fit = has && S.avatar.custom.fit;
+  box.innerHTML = `
+    <h2>Meu avatar 3D</h2>
+    <p class="hint">${has ? 'Seu avatar importado está no palco. As roupas do closet são ajustadas ao corpo dele.' : 'Crie um avatar com a sua selfie (Avaturn ou MetaPerson) e importe o arquivo <b>.glb</b> aqui.'}</p>
+    <div class="seg" style="flex-wrap:wrap">
+      <button class="btn ${has ? '' : 'primary'}" id="glb-pick">${has ? '🔄 Trocar o arquivo' : '📥 Importar meu avatar (.glb)'}</button>
+      ${has ? '<button class="btn" id="glb-flip">↩️ Virar de frente</button><button class="btn danger" id="glb-del">Voltar ao bonequinho</button>' : ''}
+    </div>
+    ${fit ? `<p class="hint">Medidas lidas do modelo (cm): busto ${fit.busto}, cintura ${fit.cintura}, quadril ${fit.quadril}, ombros ${fit.ombros}</p>` : ''}
+    ${parts.length ? `<details class="tips"><summary>Partes do avatar (${parts.length})</summary>
+      <p class="hint">Desmarque o que quiser esconder. As partes de roupa somem sozinhas quando você veste algo do closet.</p>
+      ${parts.map((q, i) => `<label class="field" style="flex-direction:row;align-items:center;gap:10px"><input type="checkbox" data-part="${i}" ${q.hidden ? '' : 'checked'}><span>${esc(q.name)}${q.clothes ? ' 👗' : ''}</span></label>`).join('')}
+    </details>` : ''}`;
+}
+async function loadGlbFile(buf, saved) {
+  if (!S.avatar) throw new Error('3D indisponível');
+  await S.avatar.setCustomModel(buf, saved);
+  renderGlb();
+}
+$('#glbPanel').addEventListener('click', async e => {
+  if (e.target.closest('#glb-pick')) return $('#glbInput').click();
+  if (e.target.closest('#glb-flip')) { S.avatar.flipCustom(); return; }
+  if (e.target.closest('#glb-del')) {
+    S.avatar.clearCustomModel(); await db.setKV('avatarGlb', null); await db.setKV('avatarParts', null);
+    renderGlb(); toast('Voltei ao bonequinho'); return;
+  }
+});
+$('#glbPanel').addEventListener('change', async e => {
+  const i = e.target.dataset.part; if (i == null || !S.avatar) return;
+  const q = S.avatar.customParts()[+i];
+  S.avatar.setPartHidden(q.name, !e.target.checked);
+  await db.setKV('avatarParts', S.avatar.hiddenPartsList());
+});
+$('#glbInput').addEventListener('change', async e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  toast('Abrindo seu avatar…');
+  try {
+    const buf = await f.arrayBuffer();
+    await loadGlbFile(buf.slice(0), null);
+    await db.setKV('avatarGlb', new Blob([buf], { type: 'model/gltf-binary' }));
+    await db.setKV('avatarParts', null);
+    toast('Avatar importado 💖');
+  } catch (err) {
+    console.error(err); toast('Não consegui abrir esse arquivo 😢 Precisa ser .glb');
+  }
+});
+async function restoreGlb() {
+  try {
+    const blob = await db.getKV('avatarGlb');
+    if (!blob || !S.avatar) return;
+    await loadGlbFile(await blob.arrayBuffer(), await db.getKV('avatarParts'));
+  } catch (err) { console.error(err); }
 }
 function profileChanged() { saveProfile(); if (S.avatar) S.avatar.setProfile(S.profile); }
 $('#pf-nome').addEventListener('input', e => { S.profile.nome = e.target.value; saveProfile(); });
@@ -826,7 +887,7 @@ $('#menuBtn').addEventListener('click', async () => {
     $('#bk-wipe', sh).addEventListener('click', async () => {
       closeSheet();
       if (!(await confirmSheet('Apagar tudo?', 'Todas as peças, looks e medidas serão apagados deste aparelho. Isso não dá pra desfazer.', 'Apagar tudo'))) return;
-      await wipeAll(); await loadAll(); S.avatar && S.avatar.setProfile(S.profile); applyOutfit(); render(); toast('Tudo limpinho');
+      await wipeAll(); S.avatar && S.avatar.clearCustomModel(); await loadAll(); S.avatar && S.avatar.setProfile(S.profile); applyOutfit(); render(); toast('Tudo limpinho');
     });
   });
 });

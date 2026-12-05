@@ -1,9 +1,11 @@
 // Service worker: deixa o app abrir sem internet.
-const VERSION = 'meu-closet-v5';
+const VERSION = 'meu-closet-v6';
 const SHELL = [
   './', 'index.html', 'styles.css', 'manifest.webmanifest',
   'js/app.js', 'js/avatar.js', 'js/cutout.js', 'js/data.js', 'js/db.js', 'demo/demo.json', ...Array.from({ length: 8 }, (_, i) => `demo/0${i + 1}.webp`),
   'vendor/three.module.min.js',
+  'vendor/GLTFLoader.js',
+  'vendor/BufferGeometryUtils.js',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png',
 ];
 
