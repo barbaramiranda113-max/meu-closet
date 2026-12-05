@@ -42,18 +42,22 @@ export const FITS = [
   { id: 'evase', nome: 'Rodado / evasê' },
 ];
 
-export const PELES = ['#fbe3d3', '#f3cdb0', '#e8b896', '#d29a73', '#b87a52', '#8d5a3a', '#6b4129', '#4a2c1c'];
+export const PELES = ['#fbe3d3', '#f3cdb0', '#e8b896', '#d8a07a', '#d29a73', '#b87a52', '#8d5a3a', '#6b4129', '#4a2c1c'];
 export const CABELOS = ['#1e1410', '#3b2415', '#5a3a22', '#8a5a33', '#b98a4e', '#e3c28a', '#f4e2b0', '#a8321f', '#d9568c', '#7b4fd6', '#3d7be0', '#bfbfc7'];
 export const OLHOS = ['#2b1b12', '#5a3a22', '#8a6a2b', '#4f7d4a', '#3f7fbf', '#6d7f8f', '#7a4bb0'];
-export const LABIOS = ['#c9566b', '#d9667a', '#e68aa0', '#b83a4b', '#a85a5a', '#f0a3b5'];
+export const LABIOS = ['#c27b72', '#c9566b', '#d9667a', '#e68aa0', '#b83a4b', '#a85a5a', '#f0a3b5'];
 
 export const DEFAULT_PROFILE = {
   nome: '',
   altura: 165, busto: 92, cintura: 74, quadril: 100,
   ombros: 38, braco: 28, coxa: 56, entrepernas: 76, pescoco: 33, calcado: 37,
-  pele: '#e8b896', cabelo: '#5a3a22', cabeloComp: 'ombro', cabeloEstilo: 'solto', cabeloTextura: 0, franja: false,
-  olhos: '#5a3a22', labios: '#d9667a',
+  // aparência (versão 2: baseada nas fotos da Barbara)
+  visual: 2,
+  pele: '#d8a07a', cabelo: '#1e1410', cabeloComp: 'longo', cabeloEstilo: 'solto', cabeloTextura: 0, franja: false,
+  olhos: '#2b1b12', labios: '#c27b72',
+  delineado: true, piercing: true, colar: true, sardas: true,
 };
+export const APARENCIA = ['visual', 'pele', 'cabelo', 'cabeloComp', 'cabeloEstilo', 'cabeloTextura', 'franja', 'olhos', 'labios', 'delineado', 'piercing', 'colar', 'sardas'];
 
 export const MEDIDAS = [
   { k: 'altura', label: 'Altura', min: 140, max: 195, un: 'cm' },

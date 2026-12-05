@@ -96,10 +96,16 @@ export function computeBody(p) {
   };
 
   const headH = H - yChin;
+  const Hh = headH * 1.12;
+  const hBot = yChin - 0.006, hTop = hBot + Hh;
   const head = {
-    cx: 0, cy: yChin + headH * 0.5 + 0.004, cz: 0.012 * k,
-    ra: 0.073 * k, rb: headH * 0.515, rc: 0.09 * k,
+    cx: 0, cy: (hBot + hTop) / 2, cz: 0.010 * k,
+    ra: 0.080 * k, rb: Hh / 2, rc: 0.094 * k, yBot: hBot, yTop: hTop, Hh,
   };
+  const hW = profileFn([[0, 0.30], [0.08, 0.50], [0.20, 0.80], [0.36, 0.975], [0.55, 1.0], [0.72, 0.965], [0.82, 0.90], [0.90, 0.76], [0.96, 0.50], [0.99, 0.22], [1, 0]]);
+  const hD = profileFn([[0, 0.40], [0.08, 0.58], [0.20, 0.82], [0.36, 0.96], [0.55, 1.0], [0.72, 0.98], [0.82, 0.92], [0.90, 0.80], [0.96, 0.54], [0.99, 0.24], [1, 0]]);
+  head.shape = (y) => { const t = clamp((y - hBot) / Hh, 0, 1); return { a: head.ra * hW(t), b: head.rc * hD(t) }; };
+  head.z = (x, y) => { const s = head.shape(y); const q = 1 - (x / Math.max(s.a, 1e-6)) ** 2; return head.cz + s.b * Math.sqrt(Math.max(0, q)); };
 
   // elipses ativas numa altura (para o "encaixe" das roupas)
   function ellipsesAt(y, opts = {}) {
@@ -161,7 +167,8 @@ function loft(rings, { segs = 36, a0 = 0, a1 = TAU, capTop = false, capBottom = 
   for (let i = 0; i < n; i++) {
     const r = rings[i];
     for (let j = 0; j <= segs; j++) {
-      const th = a0 + (a1 - a0) * (j / segs);
+      const t0 = r.a0 !== undefined ? r.a0 : a0, t1 = r.a1 !== undefined ? r.a1 : a1;
+      const th = t0 + (t1 - t0) * (j / segs);
       pos.push(r.cx + r.a * Math.sin(th), r.y, (r.cz || 0) + r.b * Math.cos(th));
     }
   }
@@ -378,7 +385,7 @@ export class AvatarView {
     const halfH = H * 0.60 / this.zoom;
     const halfW = 0.55 / this.zoom;
     const dist = Math.max(halfH / Math.tan(fov / 2), halfW / (Math.tan(fov / 2) * this.camera.aspect));
-    const focusY = this.zoom > 1.4 ? H * (0.52 + Math.min(0.28, (this.zoom - 1.4) * 0.22)) : H * 0.5;
+    const focusY = H * (0.5 + 0.40 * smooth((this.zoom - 1.25) / 1.6));
     this.camera.position.set(0, focusY + 0.05, dist);
     this.camera.lookAt(0, focusY, 0);
     this.camera.updateProjectionMatrix();
@@ -474,7 +481,7 @@ export class AvatarView {
   // ---------- corpo ----------
   _buildBody(g, B) {
     const p = B.p, k = B.k;
-    const skin = new THREE.MeshStandardMaterial({ color: p.pele, roughness: 0.72, metalness: 0 });
+    const skin = new THREE.MeshStandardMaterial({ color: p.pele, roughness: 0.6, metalness: 0, emissive: new THREE.Color(p.pele).multiplyScalar(0.07) });
     const skinDark = new THREE.MeshStandardMaterial({ color: new THREE.Color(p.pele).multiplyScalar(0.9), roughness: 0.8 });
 
     // tronco + pescoço
@@ -514,105 +521,280 @@ export class AvatarView {
       g.add(hand);
     }
 
-    // cabeça
+    // cabeça (formato de rosto: queixo mais fino, bochechas, testa)
     const h = B.head;
-    const head = new THREE.Mesh(new THREE.SphereGeometry(1, 40, 30), skin);
-    head.scale.set(h.ra, h.rb, h.rc); head.position.set(0, h.cy, h.cz);
-    const jaw = new THREE.Mesh(new THREE.SphereGeometry(1, 32, 22), skin);
-    jaw.scale.set(h.ra * 0.78, h.rb * 0.62, h.rc * 0.82); jaw.position.set(0, h.cy - h.rb * 0.5, h.cz + 0.008);
-    g.add(head, jaw);
+    const head = new THREE.Mesh(loft(ringsBetween(h.yBot, h.yTop, 0.007 * k, y => {
+      const s = h.shape(y); return { cx: 0, cz: h.cz, a: s.a, b: s.b };
+    }), { segs: 48, capTop: true, capBottom: true }), skin);
+    g.add(head);
     for (const s of [1, -1]) {
+      const ey = h.cy - 0.012 * k, sh = h.shape(ey);
       const ear = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 10), skinDark);
-      ear.scale.set(0.008, 0.021, 0.014); ear.position.set(s * (h.ra - 0.001), h.cy - 0.005, h.cz - 0.002);
+      ear.scale.set(0.008 * k, 0.022 * k, 0.015 * k); ear.position.set(s * (sh.a - 0.0005), ey, h.cz - 0.004 * k);
       g.add(ear);
     }
-    this._buildFace(g, B, skin);
+    this._buildFace(g, B);
     this._buildHair(g, B);
+    if (p.colar) this._buildNecklace(g, B);
   }
 
-  _headZ(B, x, y) {
-    const h = B.head;
-    const t = 1 - (x / h.ra) ** 2 - ((y - h.cy) / h.rb) ** 2;
-    return h.cz + h.rc * Math.sqrt(Math.max(0, t));
+  _buildNecklace(g, B) {
+    const k = B.k;
+    const dressed = !!(this.outfit.top || this.outfit.dress || this.outfit.outer);
+    const off = (dressed ? 0.026 : 0.004) * k;
+    const y0 = B.yN - 0.012 * k, dip = 0.085 * k;
+    const pts = [];
+    const N = 56;
+    let pend = null;
+    for (let i = 0; i < N; i++) {
+      const th = (i / N) * TAU;
+      const c = Math.cos(th);
+      const y = y0 - dip * Math.pow(Math.max(0, c), 2.2);
+      const [ta, tb] = B.torsoAB(Math.min(y, B.yN));
+      const rx = ta + off * 0.6 + 0.002, rz = tb + off;
+      const pt = new THREE.Vector3(rx * Math.sin(th), y, rz * c);
+      pts.push(pt);
+      if (i === 0) pend = pt.clone();
+    }
+    const metal = new THREE.MeshStandardMaterial({ color: 0xe3e7ec, metalness: 0.35, roughness: 0.28 });
+    const chain = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, true), 140, 0.0013 * k, 5, true), metal);
+    g.add(chain);
+    const stone = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), new THREE.MeshStandardMaterial({ color: 0x4cc9c2, roughness: 0.18, metalness: 0.1, emissive: 0x0b3b38 }));
+    stone.scale.set(0.0072 * k, 0.0072 * k, 0.0034 * k);
+    stone.position.set(0, pend.y - 0.007 * k, pend.z + 0.002 * k);
+    stone.rotation.x = -0.25;
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.0074 * k, 0.0011 * k, 6, 20), metal);
+    rim.position.copy(stone.position); rim.rotation.x = -0.25;
+    g.add(stone, rim);
   }
 
-  _buildFace(g, B, skin) {
+  // ---------- rosto: pintado numa textura (olhos, sobrancelhas, nariz, boca) ----------
+  _faceTexture(B) {
     const p = B.p, h = B.head, k = B.k;
+    const key = [p.pele, p.olhos, p.labios, p.cabelo, p.delineado, p.piercing, p.sardas, k.toFixed(3)].join('|');
+    this._faceCache = this._faceCache || new Map();
+    if (this._faceCache.has(key)) return this._faceCache.get(key);
+    const Wc = 512, S = Wc / (2 * h.ra), Hc = Math.round(h.Hh * S);
+    const c = document.createElement('canvas'); c.width = Wc; c.height = Hc;
+    const x = c.getContext('2d');
+    const X = (m) => Wc * 0.5 + m * S;
+    const Y = (yw) => (h.yTop - yw) * S;
     const eyeY = h.cy - 0.004 * k;
-    const white = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.3 });
-    const iris = new THREE.MeshStandardMaterial({ color: p.olhos, roughness: 0.25 });
-    const dark = new THREE.MeshStandardMaterial({ color: 0x120a08, roughness: 0.4 });
-    const hairMat = new THREE.MeshStandardMaterial({ color: p.cabelo, roughness: 0.55 });
+    const col = (hex, f = 1, a = 1) => { const q = new THREE.Color(hex).multiplyScalar(f); return `rgba(${Math.round(clamp(q.r, 0, 1) * 255)},${Math.round(clamp(q.g, 0, 1) * 255)},${Math.round(clamp(q.b, 0, 1) * 255)},${a})`; };
+    // pele base + luz
+    x.fillStyle = p.pele; x.fillRect(0, 0, Wc, Hc);
+    let gr = x.createRadialGradient(X(0), Y(eyeY + 0.03 * k), 0, X(0), Y(eyeY + 0.03 * k), 0.09 * k * S);
+    gr.addColorStop(0, 'rgba(255,240,225,0.20)'); gr.addColorStop(1, 'rgba(255,240,225,0)');
+    x.fillStyle = gr; x.fillRect(0, 0, Wc, Hc);
+    // bochechas
     for (const s of [1, -1]) {
-      const x = s * 0.031 * k;
-      const z = this._headZ(B, x, eyeY);
-      const eye = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 14), white);
-      eye.scale.set(0.0125 * k, 0.0105 * k, 0.006); eye.position.set(x, eyeY, z - 0.002);
-      const ir = new THREE.Mesh(new THREE.CircleGeometry(0.0082 * k, 20), iris);
-      ir.position.set(x, eyeY - 0.0006, z + 0.0042);
-      const pu = new THREE.Mesh(new THREE.CircleGeometry(0.0042 * k, 16), dark);
-      pu.position.set(x, eyeY - 0.0006, z + 0.0046);
-      const hl = new THREE.Mesh(new THREE.CircleGeometry(0.0017 * k, 10), white);
-      hl.position.set(x + 0.003 * k, eyeY + 0.003 * k, z + 0.0050);
-      const lash = new THREE.Mesh(new THREE.TorusGeometry(0.0125 * k, 0.0017, 6, 20, Math.PI * 0.95), dark);
-      lash.position.set(x, eyeY - 0.0008, z + 0.0016); lash.rotation.z = Math.PI * 0.025;
-      const brow = new THREE.Mesh(new THREE.BoxGeometry(0.026 * k, 0.0042, 0.004), hairMat);
-      const by = eyeY + 0.0235 * k;
-      brow.position.set(x, by, this._headZ(B, x, by) + 0.001); brow.rotation.z = s * -0.14;
-      // blush
-      const blushTex = this._blushTex || (this._blushTex = makeGradientTexture('rgba(255,120,150,0.55)', 'rgba(255,120,150,0)'));
-      const blush = new THREE.Mesh(new THREE.PlaneGeometry(0.036 * k, 0.026 * k),
-        new THREE.MeshBasicMaterial({ map: blushTex, transparent: true, depthWrite: false }));
-      const bx = s * 0.045 * k, byy = eyeY - 0.03 * k;
-      blush.position.set(bx, byy, this._headZ(B, bx, byy) + 0.0015);
-      blush.lookAt(bx * 2.2, byy, blush.position.z + 0.2);
-      g.add(eye, ir, pu, hl, lash, brow, blush);
+      const bx = X(s * 0.046 * k), by = Y(eyeY - 0.026 * k);
+      gr = x.createRadialGradient(bx, by, 0, bx, by, 0.028 * k * S);
+      gr.addColorStop(0, 'rgba(226,110,110,0.30)'); gr.addColorStop(1, 'rgba(226,110,110,0)');
+      x.fillStyle = gr; x.fillRect(bx - 0.03 * k * S, by - 0.03 * k * S, 0.06 * k * S, 0.06 * k * S);
+    }
+    // sardinhas (discretas)
+    if (p.sardas) {
+      let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+      x.fillStyle = col(p.pele, 0.62, 0.38);
+      for (let i = 0; i < 46; i++) {
+        const sx = (rnd() - 0.5) * 0.12 * k, sy = eyeY - 0.040 * k + rnd() * 0.034 * k;
+        if (Math.abs(sx) < 0.012 * k && sy < eyeY - 0.026 * k) continue;
+        x.beginPath(); x.arc(X(sx), Y(sy), (0.0006 + rnd() * 0.0006) * k * S, 0, TAU); x.fill();
+      }
     }
     // nariz
-    const nose = new THREE.Mesh(new THREE.SphereGeometry(1, 14, 12), new THREE.MeshStandardMaterial({ color: new THREE.Color(p.pele).multiplyScalar(0.94), roughness: 0.8 }));
-    nose.scale.set(0.0085 * k, 0.011 * k, 0.0095 * k);
-    const ny = eyeY - 0.034 * k;
-    nose.position.set(0, ny, this._headZ(B, 0, ny) + 0.003);
-    g.add(nose);
+    const nTip = eyeY - 0.043 * k;
+    for (const s of [1, -1]) {
+      gr = x.createLinearGradient(X(s * 0.004 * k), 0, X(s * 0.016 * k), 0);
+      gr.addColorStop(0, col(p.pele, 0.78, 0.0)); gr.addColorStop(1, col(p.pele, 0.78, 0.0));
+      x.fillStyle = col(p.pele, 0.7, 0.16);
+      x.beginPath(); x.ellipse(X(s * 0.0105 * k), Y(nTip + 0.020 * k), 0.0042 * k * S, 0.017 * k * S, s * -0.05, 0, TAU); x.fill();
+    }
+    gr = x.createRadialGradient(X(0), Y(nTip + 0.004 * k), 0, X(0), Y(nTip + 0.004 * k), 0.010 * k * S);
+    gr.addColorStop(0, 'rgba(255,235,220,0.38)'); gr.addColorStop(1, 'rgba(255,235,220,0)');
+    x.fillStyle = gr; x.fillRect(X(-0.012 * k), Y(nTip + 0.016 * k), 0.024 * k * S, 0.024 * k * S);
+    x.fillStyle = col(p.pele, 0.42, 0.55);
+    for (const s of [1, -1]) { x.beginPath(); x.ellipse(X(s * 0.0072 * k), Y(nTip - 0.003 * k), 0.0033 * k * S, 0.0020 * k * S, s * 0.5, 0, TAU); x.fill(); }
+    x.strokeStyle = col(p.pele, 0.58, 0.45); x.lineWidth = 0.0013 * k * S; x.lineCap = 'round';
+    for (const s of [1, -1]) { x.beginPath(); x.arc(X(s * 0.0105 * k), Y(nTip + 0.0005 * k), 0.0042 * k * S, s > 0 ? -0.2 : Math.PI - 1.3, s > 0 ? 1.5 : Math.PI + 0.2); x.stroke(); }
+    // piercing (narina esquerda da tela)
+    if (p.piercing) {
+      const px = X(-0.0108 * k), py = Y(nTip - 0.0004 * k), r = 0.0017 * k * S;
+      x.fillStyle = '#eef1f4'; x.beginPath(); x.arc(px, py, r, 0, TAU); x.fill();
+      x.fillStyle = 'rgba(255,255,255,0.95)'; x.beginPath(); x.arc(px - r * 0.3, py - r * 0.3, r * 0.38, 0, TAU); x.fill();
+      x.strokeStyle = 'rgba(80,80,90,0.55)'; x.lineWidth = 1; x.beginPath(); x.arc(px, py, r, 0, TAU); x.stroke();
+    }
     // boca
-    const my = eyeY - 0.062 * k;
-    const lips = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 10), new THREE.MeshStandardMaterial({ color: p.labios, roughness: 0.35 }));
-    lips.scale.set(0.0165 * k, 0.0058 * k, 0.0055);
-    lips.position.set(0, my, this._headZ(B, 0, my) + 0.0006);
-    const smile = new THREE.Mesh(new THREE.TorusGeometry(0.0155 * k, 0.0014, 6, 16, Math.PI * 0.7), new THREE.MeshStandardMaterial({ color: new THREE.Color(p.labios).multiplyScalar(0.75) }));
-    smile.rotation.z = Math.PI * 1.15; smile.position.set(0, my + 0.0075 * k, this._headZ(B, 0, my) + 0.0016);
-    g.add(lips, smile);
+    const my = eyeY - 0.071 * k, mw = 0.0275 * k;
+    const lipU = col(p.labios, 0.9), lipL = col(p.labios, 1.04);
+    const P = (mx, yy) => [X(mx * k), Y(my + yy * k)];
+    const up = x; up.beginPath();
+    let q = P(-mw / k, 0.0003); up.moveTo(q[0], q[1]);
+    q = P(-0.013, 0.0078); let q2 = P(-0.0035, 0.0088); let q3 = P(0, 0.0062); up.bezierCurveTo(...P(-0.021, 0.0035), ...q, ...q2); up.quadraticCurveTo(...P(-0.0014, 0.0088), ...q3);
+    up.quadraticCurveTo(...P(0.0014, 0.0088), ...P(0.0035, 0.0088)); up.bezierCurveTo(...P(0.013, 0.0078), ...P(0.021, 0.0035), ...P(mw / k, 0.0003));
+    up.quadraticCurveTo(...P(0.010, -0.0012), ...P(0, -0.0010)); up.quadraticCurveTo(...P(-0.010, -0.0012), ...P(-mw / k, 0.0003));
+    up.closePath(); x.fillStyle = lipU; x.fill();
+    x.beginPath(); q = P(-mw / k, 0.0003); x.moveTo(q[0], q[1]);
+    x.bezierCurveTo(...P(-0.016, -0.0058), ...P(-0.006, -0.0118), ...P(0, -0.0120));
+    x.bezierCurveTo(...P(0.006, -0.0118), ...P(0.016, -0.0058), ...P(mw / k, 0.0003));
+    x.quadraticCurveTo(...P(0.010, -0.0012), ...P(0, -0.0010)); x.quadraticCurveTo(...P(-0.010, -0.0012), ...q);
+    x.closePath(); x.fillStyle = lipL; x.fill();
+    gr = x.createRadialGradient(...P(0.0, -0.0065), 0, ...P(0.0, -0.0065), 0.011 * k * S);
+    gr.addColorStop(0, 'rgba(255,255,255,0.42)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+    x.save(); x.translate(0, 0); x.fillStyle = gr; x.fillRect(X(-0.012 * k), Y(my - 0.0020 * k), 0.024 * k * S, 0.016 * k * S); x.restore();
+    x.strokeStyle = col(p.labios, 0.55, 0.9); x.lineWidth = 0.0011 * k * S; x.lineCap = 'round';
+    x.beginPath(); q = P(-mw / k - 0.0006, 0.0010); x.moveTo(q[0], q[1]); x.quadraticCurveTo(...P(0, -0.0012), ...P(mw / k + 0.0006, 0.0010)); x.stroke();
+    // olhos
+    const drawEye = (s) => {
+      const ex = X(s * 0.0385 * k), ey = Y(eyeY);
+      const w = 0.0268 * k * S, hh = 0.0145 * k * S;
+      const pth = () => {
+        x.beginPath(); x.moveTo(ex - s * w, ey + 0.22 * hh);
+        x.bezierCurveTo(ex - s * 0.45 * w, ey - 1.45 * hh, ex + s * 0.40 * w, ey - 1.38 * hh, ex + s * w, ey - 0.34 * hh);
+        x.bezierCurveTo(ex + s * 0.45 * w, ey + 1.0 * hh, ex - s * 0.35 * w, ey + 1.05 * hh, ex - s * w, ey + 0.22 * hh);
+        x.closePath();
+      };
+      // sombra nude da pálpebra
+      gr = x.createRadialGradient(ex + s * 0.1 * w, ey - 1.7 * hh, 0, ex + s * 0.1 * w, ey - 1.7 * hh, 2.0 * w);
+      gr.addColorStop(0, col(p.pele, 0.66, 0.30)); gr.addColorStop(1, col(p.pele, 0.66, 0));
+      x.fillStyle = gr; x.fillRect(ex - 2.2 * w, ey - 4 * hh, 4.4 * w, 3.4 * hh);
+      x.save(); pth(); x.clip();
+      x.fillStyle = '#f7f1ec'; x.fillRect(ex - 2 * w, ey - 2 * hh, 4 * w, 4 * hh);
+      const ir = 1.12 * hh, ix = ex + s * 0.02 * w, iy = ey - 0.02 * hh;
+      gr = x.createRadialGradient(ix, iy + 0.2 * ir, 0.1 * ir, ix, iy, ir);
+      gr.addColorStop(0, col(p.olhos, 1.9)); gr.addColorStop(0.62, col(p.olhos, 1.05)); gr.addColorStop(1, col(p.olhos, 0.45));
+      x.fillStyle = gr; x.beginPath(); x.arc(ix, iy, ir, 0, TAU); x.fill();
+      x.fillStyle = '#080404'; x.beginPath(); x.arc(ix, iy, 0.46 * ir, 0, TAU); x.fill();
+      x.fillStyle = 'rgba(255,255,255,0.95)'; x.beginPath(); x.arc(ix - 0.34 * ir, iy - 0.40 * ir, 0.24 * ir, 0, TAU); x.fill();
+      x.fillStyle = 'rgba(255,255,255,0.55)'; x.beginPath(); x.arc(ix + 0.38 * ir, iy + 0.36 * ir, 0.12 * ir, 0, TAU); x.fill();
+      gr = x.createLinearGradient(0, ey - 1.4 * hh, 0, ey - 0.1 * hh); gr.addColorStop(0, 'rgba(20,8,6,0.55)'); gr.addColorStop(1, 'rgba(20,8,6,0)');
+      x.fillStyle = gr; x.fillRect(ex - 2 * w, ey - 2 * hh, 4 * w, 2 * hh);
+      x.restore();
+      // vinco da pálpebra
+      x.strokeStyle = col(p.pele, 0.5, 0.45); x.lineWidth = 0.0012 * k * S; x.lineCap = 'round';
+      x.beginPath(); x.moveTo(ex - s * 0.85 * w, ey - 0.55 * hh); x.bezierCurveTo(ex - s * 0.4 * w, ey - 2.1 * hh, ex + s * 0.4 * w, ey - 2.05 * hh, ex + s * 0.95 * w, ey - 0.85 * hh); x.stroke();
+      // linha superior (delineado) + rabinho
+      const lw = (p.delineado ? 0.0030 : 0.0020) * k * S;
+      x.strokeStyle = '#150c0a'; x.lineWidth = lw; x.lineJoin = 'round';
+      x.beginPath(); x.moveTo(ex - s * w, ey + 0.22 * hh);
+      x.bezierCurveTo(ex - s * 0.45 * w, ey - 1.45 * hh, ex + s * 0.40 * w, ey - 1.38 * hh, ex + s * w, ey - 0.34 * hh); x.stroke();
+      if (p.delineado) {
+        x.fillStyle = '#150c0a'; x.beginPath();
+        x.moveTo(ex + s * 0.62 * w, ey - 1.12 * hh);
+        x.quadraticCurveTo(ex + s * 1.05 * w, ey - 0.82 * hh, ex + s * 1.62 * w, ey - 1.38 * hh);
+        x.quadraticCurveTo(ex + s * 1.22 * w, ey - 0.50 * hh, ex + s * w, ey - 0.28 * hh);
+        x.closePath(); x.fill();
+      }
+      // cílios
+      x.lineWidth = 0.0009 * k * S;
+      for (let i = 0; i < 6; i++) {
+        const u = 0.30 + i * 0.13, bx = ex + s * (-w + 2 * w * u), by = ey - 1.32 * hh * Math.sin(Math.PI * Math.min(1, u * 0.95)) + 0.06 * hh;
+        x.beginPath(); x.moveTo(bx, by); x.lineTo(bx + s * 0.22 * hh, by - 0.40 * hh); x.stroke();
+      }
+      // linha inferior suave
+      x.strokeStyle = 'rgba(40,20,16,0.45)'; x.lineWidth = 0.0010 * k * S;
+      x.beginPath(); x.moveTo(ex - s * 0.7 * w, ey + 0.62 * hh); x.bezierCurveTo(ex - s * 0.3 * w, ey + 1.0 * hh, ex + s * 0.4 * w, ey + 0.95 * hh, ex + s * 0.9 * w, ey + 0.2 * hh); x.stroke();
+    };
+    drawEye(1); drawEye(-1);
+    // sobrancelhas
+    for (const s of [1, -1]) {
+      const n = 14, top = [], bot = [];
+      for (let i = 0; i <= n; i++) {
+        const t = i / n;
+        const bx = s * (0.0135 + t * 0.052) * k;
+        const arch = 0.0295 + 0.0085 * Math.sin(Math.PI * Math.pow(t, 0.85)) - 0.004 * t * t;
+        const th = (0.0092 * (1 - t * 0.55) + (t > 0.85 ? -0.003 * (t - 0.85) / 0.15 : 0)) * k;
+        const by = eyeY + arch * k;
+        top.push([X(bx), Y(by + th / 2)]); bot.push([X(bx), Y(by - th / 2)]);
+      }
+      x.beginPath(); x.moveTo(...top[0]); for (const t of top) x.lineTo(...t); for (let i = bot.length - 1; i >= 0; i--) x.lineTo(...bot[i]); x.closePath();
+      x.fillStyle = col(p.cabelo, 1.1, 0.94); x.shadowColor = col(p.cabelo, 1.1, 0.8); x.shadowBlur = 3; x.fill(); x.shadowBlur = 0;
+    }
+    // bordas suaves (some na testa/laterais/queixo)
+    x.globalCompositeOperation = 'destination-in';
+    let m = x.createLinearGradient(0, 0, Wc, 0);
+    m.addColorStop(0.0, 'rgba(0,0,0,0)'); m.addColorStop(0.045, 'rgba(0,0,0,0)'); m.addColorStop(0.17, 'rgba(0,0,0,1)');
+    m.addColorStop(0.83, 'rgba(0,0,0,1)'); m.addColorStop(0.955, 'rgba(0,0,0,0)'); m.addColorStop(1, 'rgba(0,0,0,0)');
+    x.fillStyle = m; x.fillRect(0, 0, Wc, Hc);
+    m = x.createLinearGradient(0, 0, 0, Hc);
+    m.addColorStop(0, 'rgba(0,0,0,0)'); m.addColorStop(0.10, 'rgba(0,0,0,0)'); m.addColorStop(0.20, 'rgba(0,0,0,1)');
+    m.addColorStop(0.93, 'rgba(0,0,0,1)'); m.addColorStop(1, 'rgba(0,0,0,0)');
+    x.fillStyle = m; x.fillRect(0, 0, Wc, Hc);
+    x.globalCompositeOperation = 'source-over';
+    const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
+    this._faceCache.set(key, tex);
+    if (this._faceCache.size > 6) this._faceCache.delete(this._faceCache.keys().next().value);
+    return tex;
+  }
+
+  _buildFace(g, B) {
+    const h = B.head, k = B.k;
+    const geo = loft(ringsBetween(h.yBot + 0.002, h.yTop - 0.004, 0.006 * k, y => {
+      const s = h.shape(y); return { cx: 0, cz: h.cz, a: s.a * 1.0035 + 0.0005, b: s.b * 1.0035 + 0.0005 };
+    }), { segs: 44, a0: -1.22, a1: 1.22 });
+    const pos = geo.getAttribute('position'), uv = new Float32Array(pos.count * 2);
+    for (let i = 0; i < pos.count; i++) {
+      uv[i * 2] = 0.5 + pos.getX(i) / (2 * h.ra);
+      uv[i * 2 + 1] = 1 - (h.yTop - pos.getY(i)) / h.Hh;
+    }
+    geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    const mat = new THREE.MeshStandardMaterial({ map: this._faceTexture(B), transparent: true, roughness: 0.55, metalness: 0,
+      emissive: new THREE.Color(B.p.pele).multiplyScalar(0.07), polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, depthWrite: false });
+    const face = new THREE.Mesh(geo, mat); face.renderOrder = 2;
+    g.add(face);
   }
 
   _buildHair(g, B) {
     const p = B.p, h = B.head, k = B.k;
     const vol = p.cabeloTextura || 0;
-    const mat = new THREE.MeshStandardMaterial({ color: p.cabelo, roughness: 0.5, metalness: 0.05, side: THREE.DoubleSide });
-    const volAdd = [0, 0.012, 0.03][vol] * k;
-    const cap = new THREE.Mesh(new THREE.SphereGeometry(1, 40, 30), mat);
-    cap.scale.set(h.ra * 1.10 + volAdd, h.rb * 1.075 + volAdd * 0.8, h.rc * 1.12 + volAdd);
-    cap.position.set(0, h.cy + 0.008, h.cz - 0.014 * k - volAdd * 0.3);
-    g.add(cap);
-    // nuca
-    const nape = new THREE.Mesh(new THREE.SphereGeometry(1, 28, 20), mat);
-    nape.scale.set(h.ra * 1.02 + volAdd, h.rb * 0.78, h.rc * 0.92 + volAdd);
-    nape.position.set(0, h.cy - h.rb * 0.42, h.cz - 0.034 * k);
+    const base = new THREE.Color(p.cabelo);
+    const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.40, metalness: 0.12, side: THREE.DoubleSide });
+    // fios: variação sutil de brilho (dá cara de cabelo, não de plástico)
+    const strand = (geo, sheen = 0) => {
+      const pos = geo.getAttribute('position'), col = new Float32Array(pos.count * 3);
+      for (let i = 0; i < pos.count; i++) {
+        const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+        const n = 0.5 + 0.5 * Math.sin(x * 310 + y * 33 + z * 170) * Math.cos(x * 90 - z * 140 + y * 9);
+        const f = 0.78 + 0.46 * n + sheen * Math.max(0, Math.sin(y * 22 + 1.2)) * 0.25;
+        col[i * 3] = base.r * f * 1.0 + 0.012; col[i * 3 + 1] = base.g * f * 1.0 + 0.010; col[i * 3 + 2] = base.b * f * 1.0 + 0.010;
+      }
+      geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+      return geo;
+    };
+    const M = (geo, sheen) => new THREE.Mesh(strand(geo, sheen), mat);
+    const volAdd = [0, 0.007, 0.020][vol] * k;
+    const freq = [0, 55, 38][vol];
+    const amp = [0, 0.006, 0.014][vol] * k;
+
+    // topo/lados da cabeça: casco com abertura do rosto e risca no meio
+    const phiF = profileFn([[0.28, 1.36], [0.40, 1.31], [0.50, 1.25], [0.60, 1.13], [0.70, 0.93], [0.79, 0.52], [0.855, 0.05], [1, 0.05]]);
+    const yLow = h.yBot + 0.28 * h.Hh;
+    const shell = M(loft(ringsBetween(yLow, h.yTop + 0.003, 0.006 * k, y => {
+      const t = clamp((y - h.yBot) / h.Hh, 0, 1), s = h.shape(y), f = phiF(t);
+      const grow = 1.05 + 0.045 * Math.sin(Math.PI * t);
+      return { cx: 0, cz: h.cz - 0.002 * k, a: s.a * grow + 0.004 * k + volAdd, b: s.b * grow + 0.004 * k + volAdd, a0: f, a1: TAU - f };
+    }), { segs: 44, capTop: true }), 1);
+    g.add(shell);
+    const nape = M(new THREE.SphereGeometry(1, 28, 20));
+    nape.scale.set(h.ra * 1.03 + volAdd, h.rb * 0.66, h.rc * 0.88 + volAdd);
+    nape.position.set(0, h.cy - h.rb * 0.42, h.cz - h.rc * 0.36);
     g.add(nape);
 
     if (p.franja) {
-      const bang = new THREE.Mesh(new THREE.SphereGeometry(1, 28, 16), mat);
-      bang.scale.set(h.ra * 0.98, h.rb * 0.30, h.rc * 0.42);
-      const by = h.cy + h.rb * 0.58;
-      bang.position.set(0, by, this._headZ(B, 0, by) - h.rc * 0.18);
+      const bang = M(new THREE.SphereGeometry(1, 28, 16));
+      bang.scale.set(h.ra * 1.0, h.rb * 0.26, h.rc * 0.42);
+      const by = h.cy + h.rb * 0.62;
+      bang.position.set(0, by, h.z(0, by) - h.rc * 0.10);
       bang.rotation.x = -0.35;
       g.add(bang);
     }
 
     const style = p.cabeloEstilo;
     if (style === 'coque') {
-      const bun = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 18), mat);
-      bun.scale.setScalar(0.046 * k * (1 + vol * 0.18));
-      bun.position.set(0, h.cy + h.rb * 0.92, h.cz - 0.045 * k);
+      const bun = M(new THREE.SphereGeometry(1, 24, 18));
+      bun.scale.setScalar(0.052 * k * (1 + vol * 0.18));
+      bun.position.set(0, h.cy + h.rb * 0.86, h.cz - 0.052 * k);
       g.add(bun);
       return;
     }
@@ -626,34 +808,55 @@ export class AvatarView {
 
     if (style === 'rabo') {
       const endY = Math.max(B.yS - 0.02 * k, (lenY || B.yS) - 0.02);
-      const topY = h.cy + h.rb * 0.55;
-      const tail = new THREE.Mesh(loft(ringsBetween(endY, topY, 0.02, y => {
+      const topY = h.cy + h.rb * 0.50;
+      const tail = M(loft(ringsBetween(endY, topY, 0.02, y => {
         const t = (y - endY) / (topY - endY);
-        return { cx: Math.sin(y * 30) * 0.003 * vol, cz: h.cz - h.rc * 1.0 - 0.02 * k - (1 - t) * 0.004, a: 0.02 * k * (0.5 + t * 0.7) * (1 + vol * 0.3), b: 0.02 * k * (0.5 + t * 0.7) * (1 + vol * 0.3) };
-      }), { segs: 16, capBottom: true }), mat);
+        return { cx: Math.sin(y * 30) * 0.003 * vol, cz: h.cz - h.rc * 1.0 - 0.02 * k - (1 - t) * 0.004, a: 0.022 * k * (0.5 + t * 0.7) * (1 + vol * 0.3), b: 0.022 * k * (0.5 + t * 0.7) * (1 + vol * 0.3) };
+      }), { segs: 16, capBottom: true }));
       g.add(tail);
-      const tie = new THREE.Mesh(new THREE.TorusGeometry(0.02 * k, 0.005, 8, 18), new THREE.MeshStandardMaterial({ color: 0xff5fa8, roughness: 0.4 }));
+      const tie = new THREE.Mesh(new THREE.TorusGeometry(0.022 * k, 0.005, 8, 18), new THREE.MeshStandardMaterial({ color: 0xff5fa8, roughness: 0.4 }));
       tie.rotation.x = Math.PI / 2; tie.position.set(0, topY - 0.01, h.cz - h.rc * 1.0 - 0.018 * k);
       g.add(tie);
       return;
     }
     if (!lenY) return;
     const yTop = h.cy + 0.01;
-    const amp = [0, 0.006, 0.014][vol] * k;
-    const freq = [0, 55, 38][vol];
     const outv = [0, 0.004, 0.018][vol] * k + volAdd * 0.5;
-    const curtain = new THREE.Mesh(loft(ringsBetween(lenY, yTop, 0.016, y => {
-      const sh = clamp((h.cy - y) / (h.rb * 1.0), 0, 1);
-      const ha = h.ra * 1.08 * Math.sqrt(Math.max(0.12, 1 - Math.pow(clamp((y - h.cy) / h.rb, -1, 1), 2)));
-      const hb = h.rc * 1.08 * Math.sqrt(Math.max(0.12, 1 - Math.pow(clamp((y - h.cy) / h.rb, -1, 1), 2)));
+    // costas: cai da cabeça e abre sobre as costas, ponta levemente arredondada
+    const span = yTop - lenY;
+    const curtain = M(loft(ringsBetween(lenY, yTop, 0.016, y => {
+      const hs = h.shape(Math.max(y, h.yBot));
+      const ha = hs.a * 1.08 + 0.006, hb = hs.b * 1.08 + 0.006;
       const [ta, tb] = B.torsoAB(Math.min(y, B.yN));
       const w = smooth((B.yChin + 0.01 - y) / (0.07 * k));
-      const a = lerp(ha, Math.max(ta * 0.97 + 0.012, 0.075 * k), w) + outv + Math.sin(y * freq) * amp;
-      const b = lerp(hb, tb + 0.022 * k, w) + outv + Math.cos(y * freq * 0.8) * amp;
+      const endT = clamp((y - lenY) / (0.06 * k), 0, 1);
+      const taper = 0.55 + 0.45 * Math.sqrt(endT);
+      const a = (lerp(Math.max(ha, 0.03), Math.max(ta * 1.0 + 0.014, 0.085 * k), w) + outv + Math.sin(y * freq) * amp) * taper;
+      const b = lerp(hb, tb + 0.024 * k, w) + outv + Math.cos(y * freq * 0.8) * amp;
       const cz = lerp(h.cz - 0.014 * k, -0.004, w);
       return { cx: 0, cz, a, b };
-    }), { segs: 30, a0: Math.PI * 0.52, a1: Math.PI * 1.48 }), mat);
+    }), { segs: 30, a0: Math.PI * 0.50, a1: Math.PI * 1.50 }), 1);
     g.add(curtain);
+
+    // mechas da frente: saem das têmporas e caem sobre os ombros (cabelo solto)
+    if (style === 'solto' && p.cabeloComp !== 'curto' && p.cabeloComp !== 'chanel') {
+      const lockEnd = Math.max(lenY, B.yB - 0.075 * k);
+      const tS = 0.70, yS0 = h.yBot + tS * h.Hh;
+      const sh0 = h.shape(yS0), th0 = phiF(tS);
+      for (const s of [1, -1]) {
+        const rings = ringsBetween(lockEnd, yS0, 0.012, y => {
+          const t = (y - lockEnd) / (yS0 - lockEnd);
+          const w = smooth((yS0 - y) / Math.max(0.05, yS0 - B.yN));
+          const [ta, tb] = B.torsoAB(Math.min(y, B.yN));
+          const x0 = s * (sh0.a * 1.09 * Math.sin(th0) + 0.003), z0 = h.cz + sh0.b * 1.09 * Math.cos(th0) - 0.004;
+          const x1 = s * Math.min(ta * 0.58 + 0.018 * k, 0.098 * k), z1 = tb + 0.030 * k;
+          const endT = clamp((y - lockEnd) / (0.05 * k), 0, 1);
+          const wid = (0.017 + 0.011 * Math.pow(t, 0.7)) * k * (1 + vol * 0.28) * (0.25 + 0.75 * Math.sqrt(endT));
+          return { cx: lerp(x0, x1, w) + Math.sin(y * freq) * amp * 0.6 + s * 0.012 * k * Math.sin(Math.PI * clamp(t, 0, 1)) * 0.6, cz: lerp(z0, z1, w), a: wid, b: 0.0125 * k };
+        });
+        g.add(M(loft(rings, { segs: 18, capBottom: true }), 1));
+      }
+    }
   }
 
   // ---------- roupa de baixo (base) ----------

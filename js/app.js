@@ -1,7 +1,7 @@
 import { db, uid, exportBackup, importBackup, wipeAll } from './db.js';
 import {
   CATEGORIAS, catById, SLOTS, GRUPOS, STATUS, FITS, PELES, CABELOS, OLHOS, LABIOS,
-  DEFAULT_PROFILE, MEDIDAS, COMP_CABELO, ESTILO_CABELO, TEXTURA_CABELO, DIAS, DIAS_LONGO,
+  DEFAULT_PROFILE, APARENCIA, MEDIDAS, COMP_CABELO, ESTILO_CABELO, TEXTURA_CABELO, DIAS, DIAS_LONGO,
 } from './data.js';
 import { CutoutEditor, analyzeColor, classifyColor } from './cutout.js';
 
@@ -106,7 +106,12 @@ function confirmSheet(title, text, okText = 'Sim') {
 async function loadAll() {
   S.items = await db.all('items');
   S.looks = (await db.all('looks')).sort((a, b) => b.createdAt - a.createdAt);
-  S.profile = { ...DEFAULT_PROFILE, ...(await db.getKV('profile', {})) };
+  const savedProfile = await db.getKV('profile', {});
+  S.profile = { ...DEFAULT_PROFILE, ...savedProfile };
+  if (savedProfile.visual !== DEFAULT_PROFILE.visual) { // novo visual: aparência padrão atualizada (medidas ficam como estão)
+    for (const k of APARENCIA) S.profile[k] = DEFAULT_PROFILE[k];
+    await db.setKV('profile', S.profile);
+  }
   S.plan = await db.getKV('plan', {});
   S.outfit = await db.getKV('outfit', {});
   // limpa referências quebradas
@@ -495,7 +500,14 @@ function renderEu() {
     <div class="sub">Textura</div>${seg('cabeloTextura', TEXTURA_CABELO)}
     <div class="seg"><button data-toggle="franja" class="${p.franja ? 'on' : ''}">Com franja</button></div>
     <div class="sub">Cor dos olhos</div>${sw('olhos', OLHOS)}
-    <div class="sub">Cor do batom</div>${sw('labios', LABIOS)}`;
+    <div class="sub">Cor do batom</div>${sw('labios', LABIOS)}
+    <div class="sub">Detalhes</div>
+    <div class="seg">
+      <button data-toggle="delineado" class="${p.delineado ? 'on' : ''}">Delineado</button>
+      <button data-toggle="piercing" class="${p.piercing ? 'on' : ''}">Piercing no nariz</button>
+      <button data-toggle="colar" class="${p.colar ? 'on' : ''}">Colar</button>
+      <button data-toggle="sardas" class="${p.sardas ? 'on' : ''}">Sardinhas</button>
+    </div>`;
 }
 function profileChanged() { saveProfile(); if (S.avatar) S.avatar.setProfile(S.profile); }
 $('#pf-nome').addEventListener('input', e => { S.profile.nome = e.target.value; saveProfile(); });
@@ -512,7 +524,7 @@ $('#caracs').addEventListener('click', e => {
   const sw = e.target.closest('[data-sw] button'), sg = e.target.closest('[data-seg] button'), tg = e.target.closest('[data-toggle]');
   if (sw) { const k = sw.parentElement.dataset.sw; S.profile[k] = sw.dataset.v; $$('button', sw.parentElement).forEach(b => b.classList.toggle('on', b === sw)); }
   else if (sg) { const k = sg.parentElement.dataset.seg; const v = sg.dataset.v; S.profile[k] = k === 'cabeloTextura' ? +v : v; $$('button', sg.parentElement).forEach(b => b.classList.toggle('on', b === sg)); }
-  else if (tg) { S.profile.franja = !S.profile.franja; tg.classList.toggle('on', S.profile.franja); }
+  else if (tg) { const k = tg.dataset.toggle; S.profile[k] = !S.profile[k]; tg.classList.toggle('on', !!S.profile[k]); }
   else return;
   profileChanged();
 });
