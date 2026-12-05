@@ -1,9 +1,10 @@
 // Avatar 3D paramétrico: gerado a partir das medidas da Barbara.
 import * as THREE from '../vendor/three.module.min.js';
-import { catById } from './data.js';
+import { catById, DEFAULT_PROFILE } from './data.js';
 
 const TAU = Math.PI * 2;
-const CLOTHES_RE = /shirt|top|blouse|pant|jean|trouser|short|skirt|dress|jacket|coat|hoodie|sweater|shoe|boot|sneaker|footwear|cloth|outfit|bottom|sock|bra|underwear|garment|wear|camisa|calca|saia|vestido|sapato/i;
+const CLOTHES_RE = /shirt|top|blouse|pant|jean|trouser|short|skirt|dress|jacket|coat|hoodie|sweater|shoe|boot|sneaker|footwear|cloth|outfit|bottom|sock|bra|underwear|garment|wear|look|camisa|calca|saia|vestido|sapato|tenis/i;
+const SHOES_RE = /shoe|boot|sneaker|footwear|sock|sapato|tenis/i;
 const EXCL_FIT_RE = /hair|lash|brow|eye|teeth|tongue|cabelo/i;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -459,9 +460,10 @@ export class AvatarView {
     const g = new THREE.Group();
     let body;
     if (this.custom) {
-      this._applyPartVisibility(worn.length > 0);
+      this._applyPartVisibility(worn);
       body = computeBody(this._customFit());
       g.add(this.custom.holder);
+      if (this.custom.filler) { this._buildFiller(g, body); this._buildUnderwear(g, body, hasSlot); }
     } else {
       body = computeBody(this.profile);
       this._buildBody(g, body);
@@ -505,17 +507,19 @@ export class AvatarView {
     });
     if (!parts.length) throw new Error('O arquivo não tem nenhum modelo 3D dentro.');
     root.updateMatrixWorld(true);
+    const B0 = computeBody({ ...(this.profile || DEFAULT_PROFILE) });
+    this._poseArmsDown(root, Math.atan2(B0.P2[0] - B0.P0[0], B0.P0[1] - B0.P2[1]));
+    parts.forEach((m, i) => { m.userData.partName = m.name || ('parte ' + (i + 1)); });
+    const skin = this._cleanTextures(parts);
+    root.updateMatrixWorld(true);
     const box = new THREE.Box3().setFromObject(root, true);
     const size = box.getSize(new THREE.Vector3());
     if (!(size.y > 0)) throw new Error('Modelo vazio.');
     const holder = new THREE.Group();
     holder.add(root);
-    const ctr = box.getCenter(new THREE.Vector3());
-    const names = [];
-    parts.forEach((m, i) => { m.userData.partName = m.name || ('parte ' + (i + 1)); names.push(m); });
     this.custom = {
-      holder, root, parts: names, baseBox: box, ctr, size,
-      hidden: new Set(hiddenParts || []), flip: false, auto: !hiddenParts,
+      holder, root, parts, baseBox: box, ctr: box.getCenter(new THREE.Vector3()), size,
+      hidden: new Set(hiddenParts || []), flip: false, auto: !hiddenParts, skin,
     };
     this._normalizeCustom();
     this._schedule();
@@ -530,15 +534,90 @@ export class AvatarView {
     }
     this.custom = null; this._schedule();
   }
+  // modelos de selfie costumam vir de braços abertos (pose em T): abaixa os braços
+  _poseArmsDown(root, phi = 0.2) {
+    const bones = {};
+    root.traverse(o => { if (o.isBone) bones[o.name.replace(/^mixamorig:?/i, '')] = o; });
+    const arms = [bones.LeftArm, bones.RightArm].filter(Boolean);
+    if (arms.length !== 2) return;
+    const hips = bones.Hips || root;
+    const hp = new THREE.Vector3(); hips.getWorldPosition(hp);
+    const ang = Math.PI / 2 - clamp(phi, 0.05, 0.6); // braço cai até ficar igual ao do molde das roupas
+    for (const bone of arms) {
+      const bp = new THREE.Vector3(); bone.getWorldPosition(bp);
+      const child = bone.children.find(c => c.isBone);
+      if (child) { const cp = new THREE.Vector3(); child.getWorldPosition(cp); if (Math.abs(cp.x - bp.x) < Math.abs(cp.y - bp.y)) return; } // já está abaixada
+      const side = bp.x > hp.x ? -1 : 1;
+      const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), side * ang);
+      const pq = new THREE.Quaternion(); bone.parent.getWorldQuaternion(pq);
+      bone.quaternion.premultiply(pq.clone().invert().multiply(q).multiply(pq));
+      bone.updateMatrixWorld(true);
+    }
+    root.updateMatrixWorld(true);
+    root.traverse(o => { if (o.isSkinnedMesh && o.skeleton) o.skeleton.update(); });
+  }
+  // tira o "risco de barba" pintado no queixo da pele do Avaturn e acha a cor da pele
+  _cleanTextures(parts) {
+    let skin = null;
+    try {
+      const body = parts.find(m => /body|corpo/i.test(m.userData.partName) && m.material && m.material.map);
+      if (!body) return null;
+      const map = body.material.map, img = map.image;
+      if (!img || !img.width) return null;
+      const W = img.width, H = img.height, sc = W / 1024;
+      const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+      const cx = cv.getContext('2d', { willReadFrequently: true }); cx.drawImage(img, 0, 0);
+      const px = (x, y) => cx.getImageData(Math.round(x * sc), Math.round(y * sc), 1, 1).data;
+      // região do queixo (layout padrão do Avaturn): escura => barba pintada
+      let lum = 0, n = 0;
+      for (let y = 640; y < 760; y += 12) for (let x = 8; x < 36; x += 6) { const d = px(x, y); lum += d[0] * .3 + d[1] * .59 + d[2] * .11; n++; }
+      if (W === H && lum / n < 95) {
+        const y0 = 560, y1 = 830, x1 = 64;
+        const rows = [];
+        for (let y = y0; y < y1; y++) {
+          let r = 0, g = 0, b = 0, c = 0;
+          for (let yy = y - 8; yy <= y + 8; yy += 2) for (let x = 68; x < 80; x += 3) { const d = px(x, yy); r += d[0]; g += d[1]; b += d[2]; c++; }
+          rows.push([r / c, g / c, b / c]);
+        }
+        const out = cx.getImageData(0, Math.round(y0 * sc), Math.round(x1 * sc), Math.round((y1 - y0) * sc));
+        for (let yy = 0; yy < out.height; yy++) for (let xx = 0; xx < out.width; xx++) {
+          const y = yy / sc, x = xx / sc;
+          const t = clamp((x - 44) / 20, 0, 1), edge = clamp((y - 0) / 25, 0, 1) * clamp((y1 - y0 - y) / 25, 0, 1);
+          const k = (1 - t) * edge, i = (yy * out.width + xx) * 4, base = rows[Math.min(rows.length - 1, Math.floor(y))];
+          for (let c = 0; c < 3; c++) out.data[i + c] = out.data[i + c] * (1 - k) + base[c] * 0.94 * k;
+        }
+        cx.putImageData(out, 0, Math.round(y0 * sc));
+      }
+      map.image = cv; map.needsUpdate = true;
+      // cor da pele: textura no meio do antebraço
+      const pos = body.geometry.attributes.position, uv = body.geometry.attributes.uv;
+      if (pos && uv) {
+        const v = new THREE.Vector3(); let maxX = 0;
+        const get = (i) => body.isSkinnedMesh ? body.getVertexPosition(i, v) : v.fromBufferAttribute(pos, i);
+        for (let i = 0; i < pos.count; i += 3) maxX = Math.max(maxX, Math.abs(get(i).x));
+        let best = -1, bd = 1e9;
+        for (let i = 0; i < pos.count; i++) { const d = Math.abs(Math.abs(get(i).x) - maxX * 0.72); if (d < bd) { bd = d; best = i; } }
+        if (best >= 0) {
+          const u = uv.getX(best) * W, vv = uv.getY(best) * H;
+          const d = cx.getImageData(clamp(Math.round(u) - 5, 0, W - 11), clamp(Math.round(vv) - 5, 0, H - 11), 11, 11).data;
+          let r = 0, g = 0, b = 0; const m = d.length / 4;
+          for (let i = 0; i < d.length; i += 4) { r += d[i]; g += d[i + 1]; b += d[i + 2]; }
+          skin = new THREE.Color().setRGB(r / m / 255, g / m / 255, b / m / 255, THREE.SRGBColorSpace);
+        }
+      }
+    } catch (e) { console.warn('textura', e); }
+    return skin;
+  }
   _normalizeCustom() {
     const c = this.custom; if (!c) return;
     const hgt = (this.profile ? this.profile.altura : 165) / 100;
     const sc = hgt / c.size.y;
     c.holder.scale.setScalar(sc);
-    c.holder.position.set(-c.ctr.x * sc, -c.baseBox.min.y * sc, -c.ctr.z * sc);
     c.holder.rotation.y = c.flip ? Math.PI : 0;
-    if (c.flip) c.holder.position.set(c.ctr.x * sc, -c.baseBox.min.y * sc, c.ctr.z * sc);
+    const s = c.flip ? -1 : 1;
+    c.holder.position.set(-s * c.ctr.x * sc, -c.baseBox.min.y * sc, -s * c.ctr.z * sc);
     c.holder.updateMatrixWorld(true);
+    c.fitKey = null;
   }
   customParts() {
     if (!this.custom) return [];
@@ -550,38 +629,82 @@ export class AvatarView {
     hidden ? this.custom.hidden.add(name) : this.custom.hidden.delete(name);
     this._schedule();
   }
-  flipCustom() { if (!this.custom) return; this.custom.flip = !this.custom.flip; this._normalizeCustom(); this.dirty = true; this._schedule(); }
+  flipCustom() { if (!this.custom) return; this.custom.flip = !this.custom.flip; this._normalizeCustom(); this._schedule(); }
   hiddenPartsList() { return this.custom ? [...this.custom.hidden] : []; }
-  // roupas do próprio modelo somem quando você veste uma peça do closet
-  _applyPartVisibility(dressed) {
+  // O corpo de modelos "com roupa" vem vazado embaixo da roupa. Se isso acontece, a roupa do
+  // avatar só some quando você veste algo do closet — e aí um corpo de pele preenche o vazio.
+  _applyPartVisibility(worn) {
     const c = this.custom;
+    const has = (s) => !!this.outfit[s];
+    const coversBody = has('top') || has('bottom') || has('dress') || has('outer');
+    c.filler = false;
+    const hollow = this._customHollow();
     for (const m of c.parts) {
       const n = m.userData.partName;
       let hide = c.hidden.has(n);
-      if (c.auto && CLOTHES_RE.test(n) && dressed) hide = true;
+      if (c.auto && CLOTHES_RE.test(n)) {
+        if (SHOES_RE.test(n)) { if (has('shoes')) hide = true; }
+        else if (coversBody) { hide = true; if (hollow) c.filler = true; }
+      }
       m.visible = !hide;
     }
+  }
+  // vértices posicionados (com a pose) no espaço do holder
+  _customVerts(filter) {
+    const c = this.custom;
+    c.holder.updateMatrixWorld(true);
+    const inv = new THREE.Matrix4();
+    if (c.holder.parent) { c.holder.parent.updateMatrixWorld(true); inv.copy(c.holder.parent.matrixWorld).invert(); }
+    const v = new THREE.Vector3(), out = [];
+    for (const m of c.parts) {
+      if (!filter(m)) continue;
+      const pos = m.geometry.attributes.position; if (!pos) continue;
+      if (m.isSkinnedMesh && m.skeleton) m.skeleton.update();
+      m.updateMatrixWorld(true);
+      const mat = new THREE.Matrix4().multiplyMatrices(inv, m.matrixWorld);
+      const arr = new Float32Array(pos.count * 3);
+      for (let i = 0; i < pos.count; i++) {
+        if (m.isSkinnedMesh) m.getVertexPosition(i, v); else v.fromBufferAttribute(pos, i);
+        v.applyMatrix4(mat); arr[i * 3] = v.x; arr[i * 3 + 1] = v.y; arr[i * 3 + 2] = v.z;
+      }
+      out.push({ arr, idx: m.geometry.index ? m.geometry.index.array : null, n: pos.count, mesh: m });
+    }
+    return out;
+  }
+  _customHollow() {
+    const c = this.custom;
+    if (c.hollow !== undefined && c.hollowKey === c.holder.scale.x + '|' + c.flip) return c.hollow;
+    const ref = computeBody({ ...this.profile });
+    const ms = this._customVerts(m => !CLOTHES_RE.test(m.userData.partName) && !EXCL_FIT_RE.test(m.userData.partName));
+    // corpo inteiro = triângulos cruzando a altura da cintura perto do centro; vazado = quase nenhum
+    let torso = 0;
+    for (const y of [ref.yW, ref.yB, (ref.yW + ref.yHip) / 2]) for (const m of ms) {
+      const tri = (a, b, c2) => {
+        const A = m.arr, ya = A[a * 3 + 1] - y, yb = A[b * 3 + 1] - y, yc = A[c2 * 3 + 1] - y;
+        if ((ya > 0 && yb > 0 && yc > 0) || (ya < 0 && yb < 0 && yc < 0)) return;
+        const cxm = (A[a * 3] + A[b * 3] + A[c2 * 3]) / 3;
+        if (Math.abs(cxm) < 0.07 * ref.k) torso++;
+      };
+      if (m.idx) for (let i = 0; i < m.idx.length; i += 3) tri(m.idx[i], m.idx[i + 1], m.idx[i + 2]);
+      else for (let i = 0; i + 2 < m.n; i += 3) tri(i, i + 1, i + 2);
+    }
+    c.hollow = torso < 12; c.hollowKey = c.holder.scale.x + '|' + c.flip;
+    return c.hollow;
   }
   // lê as medidas do modelo e ajusta o "molde" das roupas
   _customFit() {
     const c = this.custom, p = this.profile;
-    const key = c.parts.map(m => m.visible ? 1 : 0).join('') + '|' + p.altura + '|' + c.flip + '|' + p.busto + p.cintura + p.quadril + p.ombros;
+    const key = c.parts.map(m => m.visible ? 1 : 0).join('') + '|' + p.altura + '|' + c.flip + '|' + p.busto + p.cintura + p.quadril + p.ombros + '|' + c.filler;
     if (c.fitKey === key && c.fitOut) return c.fitOut;
     const ref = computeBody({ ...p });
-    c.holder.updateMatrixWorld(true);
-    const inv = new THREE.Matrix4();
-    if (c.holder.parent) { c.holder.parent.updateMatrixWorld(true); inv.copy(c.holder.parent.matrixWorld).invert(); }
-    const v = new THREE.Vector3();
-    const meshes = [];
-    for (const m of c.parts) {
-      if (!m.visible || EXCL_FIT_RE.test(m.userData.partName)) continue;
-      const pos = m.geometry.attributes.position; if (!pos) continue;
-      m.updateMatrixWorld(true);
-      const mat = new THREE.Matrix4().multiplyMatrices(inv, m.matrixWorld);
-      const arr = new Float32Array(pos.count * 3);
-      for (let i = 0; i < pos.count; i++) { v.fromBufferAttribute(pos, i).applyMatrix4(mat); arr[i * 3] = v.x; arr[i * 3 + 1] = v.y; arr[i * 3 + 2] = v.z; }
-      meshes.push({ arr, idx: m.geometry.index ? m.geometry.index.array : null, n: pos.count });
-    }
+    const hollow = this._customHollow();
+    // em corpo vazado a roupa do próprio avatar é quem tem as medidas
+    const meshes = this._customVerts(m => {
+      const n = m.userData.partName;
+      if (EXCL_FIT_RE.test(n) || SHOES_RE.test(n)) return false;
+      if (hollow) return /body|corpo|look|dress|top|shirt|cloth/i.test(n) && !/glass/i.test(n);
+      return m.visible;
+    });
     // corta o corpo numa altura y e devolve largura/profundidade do tronco (parte central)
     const slice = (y) => {
       const xs = [], zs = [];
@@ -591,9 +714,7 @@ export class AvatarView {
         const edge = (i, j, yi, yj) => {
           if ((yi > 0) === (yj > 0) && yi !== 0 && yj !== 0) return;
           const t = yi === yj ? 0.5 : yi / (yi - yj);
-          const x = arr[i * 3] + (arr[j * 3] - arr[i * 3]) * t, z = arr[i * 3 + 2] + (arr[j * 3 + 2] - arr[i * 3 + 2]) * t;
-          // pontos ao longo da aresta para não deixar buracos em malhas pouco densas
-          xs.push(x); zs.push(z);
+          xs.push(arr[i * 3] + (arr[j * 3] - arr[i * 3]) * t); zs.push(arr[i * 3 + 2] + (arr[j * 3 + 2] - arr[i * 3 + 2]) * t);
         };
         edge(a, b, ya, yb); edge(b, c2, yb, yc); edge(c2, a, yc, ya);
       };
@@ -602,7 +723,6 @@ export class AvatarView {
         else for (let i = 0; i + 2 < m.n; i += 3) tri(i, i + 1, i + 2, m.arr);
       }
       if (!xs.length) return null;
-      // agrupa em "ilhas" no eixo x (corpo, braços separados); fica com a que contém o centro
       const order = xs.map((_, i) => i).sort((i, j) => xs[i] - xs[j]);
       const gap = 0.035 * ref.k;
       const groups = []; let cur = [order[0]];
@@ -618,7 +738,7 @@ export class AvatarView {
       return { w: xs[pick[pick.length - 1]] - xs[pick[0]], d: z1 - z0 };
     };
     // se o braço encostar no tronco, a largura sai exagerada: limita pela profundidade
-    const circ = (s, ratio) => { if (!s) return null; if (ratio) s = { w: Math.min(s.w, s.d / ratio), d: s.d }; const a = s.w / 2, b = Math.max(s.d / 2, a * 0.35); return 100 * Math.PI * (3 * (a + b) - Math.sqrt((3 * a + b) * (a + 3 * b))); };
+    const circ = (s, ratio) => { if (!s) return null; s = { w: Math.min(s.w, s.d / ratio), d: s.d }; const a = s.w / 2, b = Math.max(s.d / 2, a * 0.35); return 100 * Math.PI * (3 * (a + b) - Math.sqrt((3 * a + b) * (a + 3 * b))); };
     const cl = (val, base, lo, hi) => val == null ? base : clamp(val, base * lo, base * hi);
     const out = { ...p };
     out.busto = cl(circ(slice(ref.yB), 0.74), p.busto, 0.75, 1.3);
@@ -629,6 +749,53 @@ export class AvatarView {
     c.fit = { busto: Math.round(out.busto), cintura: Math.round(out.cintura), quadril: Math.round(out.quadril), ombros: Math.round(out.ombros) };
     c.fitKey = key; c.fitOut = out;
     return out;
+  }
+  // corpo de pele que preenche o vazio quando a roupa do avatar sai
+  _buildFiller(g, B) {
+    const c = this.custom, k = B.k;
+    const col = c.skin || new THREE.Color(this.profile.pele);
+    const mat = new THREE.MeshStandardMaterial({ color: col, roughness: 0.62, metalness: 0 });
+    const body = this._customVerts(m => !CLOTHES_RE.test(m.userData.partName) && !EXCL_FIT_RE.test(m.userData.partName) && /body|corpo/i.test(m.userData.partName));
+    // topo das pernas e começo dos braços do próprio modelo
+    let legTop = 0, cuff = [null, null], cd = [1e9, 1e9];
+    for (const m of body) for (let i = 0; i < m.n; i++) {
+      const x = m.arr[i * 3], y = m.arr[i * 3 + 1], z = m.arr[i * 3 + 2];
+      if (Math.abs(x) < 0.2 * k && y < B.yHip) legTop = Math.max(legTop, y);
+      if (y > B.yHip && Math.abs(x) > 0.1 * k) {
+        const si = x > 0 ? 0 : 1, dx = Math.abs(x) - B.P0[0], dy = y - B.P0[1];
+        const d = dx * dx + dy * dy;
+        if (d < cd[si]) { cd[si] = d; cuff[si] = new THREE.Vector3(x, y, z); }
+      }
+    }
+    const sx = (x, y, z) => new THREE.Vector3(x, y, z);
+    const seg = (a, b, ra, rb) => {
+      const d = new THREE.Vector3().subVectors(b, a), len = d.length();
+      const cyl = new THREE.Mesh(new THREE.CylinderGeometry(rb, ra, len, 20, 1, false), mat);
+      cyl.position.copy(a).addScaledVector(d, 0.5);
+      cyl.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.clone().normalize());
+      g.add(cyl);
+    };
+    // tronco: do meio das coxas até a base do pescoço
+    const torso = new THREE.Mesh(loft(ringsBetween(B.yC - 0.02, B.yN - 0.006 * k, 0.018 * k, y => {
+      const [a, b] = B.torsoAB(y); return { cx: 0, a: a * 0.985, b: b * 0.985 };
+    }), { segs: 40, capBottom: true, capTop: true }), mat);
+    g.add(torso);
+    // coxas
+    const top = Math.max(legTop - 0.03 * k, B.yAnkle + 0.1);
+    for (const s of [1, -1]) {
+      const leg = new THREE.Mesh(loft(ringsBetween(top, B.yC + 0.03, 0.03 * k, y => {
+        const l = B.leg(y); return { cx: s * l.cx, a: l.r * 0.97, b: l.r * 0.93 };
+      }), { segs: 24, capBottom: true, capTop: true }), mat);
+      g.add(leg);
+    }
+    // ombros e braços até onde começa o braço do modelo
+    for (let si = 0; si < 2; si++) {
+      const s = si === 0 ? 1 : -1;
+      const sh = sx(s * B.P0[0], B.P0[1] - 0.004, 0);
+      const sph = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 16), mat);
+      sph.scale.setScalar(B.rS * 1.0); sph.position.copy(sh); g.add(sph);
+      if (cuff[si]) seg(sh, cuff[si].clone().multiplyScalar(0.985), B.rS * 0.95, 0.034 * k);
+    }
   }
 
   // ---------- corpo ----------
