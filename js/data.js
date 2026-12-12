@@ -49,14 +49,17 @@ export const LABIOS = ['#c27b72', '#c9566b', '#d9667a', '#e68aa0', '#b83a4b', '#
 
 export const DEFAULT_PROFILE = {
   nome: '',
-  altura: 165, busto: 92, cintura: 74, quadril: 100,
-  ombros: 38, braco: 28, coxa: 56, entrepernas: 76, pescoco: 33, calcado: 37,
+  // medidas da Barbara (anotadas por ela, dez/2026); pescoço: 11 cm de largura ≈ 34 cm de contorno
+  medidasV: 2,
+  altura: 167, busto: 86, cintura: 70, quadril: 90,
+  ombros: 39, braco: 28, coxa: 56, entrepernas: 76, pescoco: 34, calcado: 37,
   // aparência (versão 2: baseada nas fotos da Barbara)
   visual: 2,
   pele: '#d8a07a', cabelo: '#1e1410', cabeloComp: 'longo', cabeloEstilo: 'solto', cabeloTextura: 0, franja: false,
   olhos: '#2b1b12', labios: '#c27b72',
   delineado: true, piercing: true, colar: true, sardas: true,
 };
+export const MEDIDAS_BARBARA = ['medidasV', 'altura', 'busto', 'cintura', 'quadril', 'ombros', 'pescoco'];
 export const APARENCIA = ['visual', 'pele', 'cabelo', 'cabeloComp', 'cabeloEstilo', 'cabeloTextura', 'franja', 'olhos', 'labios', 'delineado', 'piercing', 'colar', 'sardas'];
 
 export const MEDIDAS = [

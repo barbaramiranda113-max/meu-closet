@@ -1,7 +1,7 @@
 import { db, uid, exportBackup, importBackup, wipeAll } from './db.js';
 import {
   CATEGORIAS, catById, SLOTS, GRUPOS, STATUS, FITS, PELES, CABELOS, OLHOS, LABIOS,
-  DEFAULT_PROFILE, APARENCIA, MEDIDAS, COMP_CABELO, ESTILO_CABELO, TEXTURA_CABELO, DIAS, DIAS_LONGO,
+  DEFAULT_PROFILE, APARENCIA, MEDIDAS_BARBARA, MEDIDAS, COMP_CABELO, ESTILO_CABELO, TEXTURA_CABELO, DIAS, DIAS_LONGO,
 } from './data.js';
 import { CutoutEditor, analyzeColor, classifyColor } from './cutout.js';
 
@@ -110,6 +110,10 @@ async function loadAll() {
   S.profile = { ...DEFAULT_PROFILE, ...savedProfile };
   if (savedProfile.visual !== DEFAULT_PROFILE.visual) { // novo visual: aparência padrão atualizada (medidas ficam como estão)
     for (const k of APARENCIA) S.profile[k] = DEFAULT_PROFILE[k];
+    await db.setKV('profile', S.profile);
+  }
+  if (savedProfile.medidasV !== DEFAULT_PROFILE.medidasV) { // medidas reais da Barbara
+    for (const k of MEDIDAS_BARBARA) S.profile[k] = DEFAULT_PROFILE[k];
     await db.setKV('profile', S.profile);
   }
   S.plan = await db.getKV('plan', {});
