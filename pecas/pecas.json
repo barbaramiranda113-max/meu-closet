@@ -1,0 +1,19 @@
+[
+ {
+  "key": "camiseta-verde-1",
+  "name": "Camiseta verde (Foco, Força, Fé)",
+  "category": "camisetas",
+  "hex": "#4d5748",
+  "colorName": "verde",
+  "group": "coloridas",
+  "delicate": false,
+  "lenPct": 62,
+  "fit": "solto",
+  "toe": "esquerda",
+  "mangas": "curta",
+  "status": "limpa",
+  "wornCount": 0,
+  "lastWorn": null,
+  "img": "pecas/camiseta-verde.webp"
+ }
+]

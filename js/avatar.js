@@ -84,12 +84,13 @@ export function computeBody(p) {
   };
 
   // braços (plano XY, levemente abertos)
-  const rS = ((p.braco / 100) / TAU) * 1.08;
+  const AO = p._arm;
+  const rS = AO ? AO.rS : ((p.braco / 100) / TAU) * 1.08;
   const th1 = 11 * Math.PI / 180, th2 = 7 * Math.PI / 180;
   const Lu = 0.188 * H, Lf = 0.15 * H;
-  const P0 = [shoulderW / 2 - 0.012, yS - 0.02 * k];
-  const P1 = [P0[0] + Lu * Math.sin(th1), P0[1] - Lu * Math.cos(th1)];
-  const P2 = [P1[0] + Lf * Math.sin(th2), P1[1] - Lf * Math.cos(th2)];
+  const P0 = AO ? AO.P0.slice() : [shoulderW / 2 - 0.012, yS - 0.02 * k];
+  const P1 = AO ? AO.P1.slice() : [P0[0] + Lu * Math.sin(th1), P0[1] - Lu * Math.cos(th1)];
+  const P2 = AO ? AO.P2.slice() : [P1[0] + Lf * Math.sin(th2), P1[1] - Lf * Math.cos(th2)];
   const armRprof = profileFn([[0, 1.0], [0.5, 0.82], [1, 0.52]]);
   const arm = (y) => {
     let cx, t;
@@ -121,7 +122,7 @@ export function computeBody(p) {
       if (opts.legFlare) inf += opts.legFlare(y);
       out.push({ cx: l.cx, a: l.r + inf, b: l.r + inf * 0.9 }, { cx: -l.cx, a: l.r + inf, b: l.r + inf * 0.9 });
     }
-    if (y >= P2[1] && y <= P0[1] + 0.02 && !opts.noArms) {
+    if (y >= Math.max(P2[1], opts.armMinY ?? -9) && y <= P0[1] + 0.02 && !opts.noArms) {
       const q = arm(Math.min(y, P0[1]));
       out.push({ cx: q.cx, a: q.r + e, b: q.r + e }, { cx: -q.cx, a: q.r + e, b: q.r + e });
     }
@@ -461,7 +462,7 @@ export class AvatarView {
     let body;
     if (this.custom) {
       this._applyPartVisibility(worn);
-      body = computeBody(this._customFit());
+      body = computeBody({ ...this._customFit(), _arm: this._armOverride() });
       g.add(this.custom.holder);
       if (this.custom.filler) { this._buildFiller(g, body); this._buildUnderwear(g, body, hasSlot); }
     } else {
@@ -750,6 +751,45 @@ export class AvatarView {
     c.fitKey = key; c.fitOut = out;
     return out;
   }
+  // braço de verdade do avatar importado (esqueleto): mangas e ombros das roupas seguem ele
+  _armOverride() {
+    const c = this.custom, p = this.profile;
+    const key = c.parts.map(m => m.visible ? 1 : 0).join('') + '|' + p.altura + '|' + c.flip;
+    if (c.armKey === key) return c.armOut;
+    c.armKey = key; c.armOut = null;
+    try {
+      const bones = {};
+      c.root.traverse(o => { if (o.isBone) bones[o.name.replace(/^mixamorig:?/i, '')] = o; });
+      const names = ['Arm', 'ForeArm', 'Hand'];
+      if (!names.every(n => bones['Left' + n] && bones['Right' + n])) return null;
+      c.holder.updateMatrixWorld(true);
+      const inv = new THREE.Matrix4();
+      if (c.holder.parent) { c.holder.parent.updateMatrixWorld(true); inv.copy(c.holder.parent.matrixWorld).invert(); }
+      const pt = (b) => { const v = new THREE.Vector3(); b.getWorldPosition(v); return v.applyMatrix4(inv); };
+      const P = names.map(n => {
+        const a = pt(bones['Left' + n]), b = pt(bones['Right' + n]);
+        return [(Math.abs(a.x) + Math.abs(b.x)) / 2, (a.y + b.y) / 2];
+      });
+      const ref = computeBody({ ...p });
+      const k = ref.k;
+      if (!(P[0][1] > P[1][1] && P[1][1] > P[2][1])) return null;
+      // raio médio do antebraço (do corpo do modelo, que nunca é vazado ali)
+      const body = this._customVerts(m => /body|corpo/i.test(m.userData.partName) && !CLOTHES_RE.test(m.userData.partName));
+      const rs = [];
+      const a = P[1], b = P[2], dx = b[0] - a[0], dy = b[1] - a[1], L2 = dx * dx + dy * dy;
+      for (const m of body) for (let i = 0; i < m.n; i++) {
+        const x = Math.abs(m.arr[i * 3]), y = m.arr[i * 3 + 1];
+        const t = ((x - a[0]) * dx + (y - a[1]) * dy) / L2;
+        if (t < 0.35 || t > 0.65) continue;
+        const d = Math.hypot(x - (a[0] + dx * t), y - (a[1] + dy * t));
+        if (d < 0.1 * k) rs.push(d);
+      }
+      let rSv = ((p.braco / 100) / TAU) * 1.08;
+      if (rs.length > 20) { rs.sort((u, v) => u - v); rSv = clamp(rs[Math.floor(rs.length * 0.9)] / 0.69, 0.03 * k, 0.062 * k); }
+      c.armOut = { P0: [P[0][0], P[0][1]], P1: [P[1][0], P[1][1]], P2: [P[2][0], P[2][1]], rS: rSv };
+    } catch (e) { console.warn('braço medido', e); }
+    return c.armOut;
+  }
   // corpo de pele que preenche o vazio quando a roupa do avatar sai
   _buildFiller(g, B) {
     const c = this.custom, k = B.k;
@@ -793,7 +833,7 @@ export class AvatarView {
       const s = si === 0 ? 1 : -1;
       const sh = sx(s * B.P0[0], B.P0[1] - 0.004, 0);
       const sph = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 16), mat);
-      sph.scale.setScalar(B.rS * 1.0); sph.position.copy(sh); g.add(sph);
+      sph.scale.setScalar(B.rS * 0.5); sph.position.copy(sh).add(new THREE.Vector3(0, -0.025 * k, 0)); g.add(sph);
       if (cuff[si]) seg(sh, cuff[si].clone().multiplyScalar(0.985), B.rS * 0.95, 0.034 * k);
     }
   }
@@ -1261,7 +1301,11 @@ export class AvatarView {
     const h = topY - hemY;
     const clampTorso = (slot === 'top' || slot === 'outer');
     const wNat = h * tx.aspect;                       // largura natural da peça na altura escolhida
-    const opts = { ease, cone, legFlare, noArms: slot === 'bottom' };
+    // mangas: o painel da foto cobre o braço só até onde a manga termina (e não até a barra!)
+    const mg = slot === 'bottom' ? 'sem' : (item.mangas || (tx.hasSleeves ? (slot === 'outer' ? 'longa' : 'curta') : 'sem'));
+    const tEnd = { sem: 0, curta: 0.3, tres: 0.72, longa: 0.97 }[mg] || 0;
+    const yEndSleeve = lerp(B.P0[1], B.P2[1], tEnd);
+    const opts = { ease, cone, legFlare, noArms: tEnd === 0, armMinY: yEndSleeve };
     const layer = slot === 'outer' ? 0.003 : 0;
     const rows = tx.ext.length / 2;
 
@@ -1332,18 +1376,16 @@ export class AvatarView {
     } else upper(hemY, topY);
 
     // mangas: braços cobertos com a cor da peça (a foto de peça aberta não "casa" com o braço)
-    if (clampTorso) {
-      const mg = item.mangas || (tx.hasSleeves ? (slot === 'outer' ? 'longa' : 'curta') : 'sem');
-      const tEnd = { sem: 0, curta: 0.3, tres: 0.72, longa: 0.97 }[mg] || 0;
+    {
       if (tEnd > 0) {
         const yEnd = lerp(B.P0[1], B.P2[1], tEnd);
-        const inf = ease - 0.003;
+        const inf = Math.min(ease - 0.003, 0.02);
         for (const sgn of [1, -1]) {
           g.add(new THREE.Mesh(loft(ringsBetween(yEnd, B.P0[1] - 0.004, 0.02, y => {
             const q = B.arm(y); return { cx: sgn * q.cx, a: q.r + inf, b: q.r + inf };
           }), { segs: 20, capBottom: true }), lin));
           const sh = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 16), lin);
-          sh.scale.setScalar(B.rS * 1.04 + inf); sh.position.set(sgn * B.P0[0], B.P0[1] - 0.004, 0);
+          sh.scale.setScalar(B.rS * 1.12 + Math.min(inf, 0.012)); sh.position.set(sgn * B.P0[0], B.P0[1] + 0.006 * k, 0);
           g.add(sh);
         }
       }

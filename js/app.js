@@ -925,11 +925,30 @@ async function renderInstall() {
   $('#inst-x', box).addEventListener('click', async () => { await db.setKV('installDismissed', true); renderInstall(); });
 }
 
+// peças que a Claude recortou e colocou no repositório (pasta pecas/): entram uma vez só no seu closet
+async function seedPecas() {
+  let list;
+  try { list = await (await fetch('pecas/pecas.json', { cache: 'no-cache' })).json(); } catch { return; }
+  const done = new Set(await db.getKV('seeded', []));
+  let n = 0;
+  for (const m of list) {
+    if (done.has(m.key)) continue;
+    try {
+      const { img, key, ...rest } = m;
+      const blob = await (await fetch(img)).blob();
+      const it = { ...rest, id: uid(), createdAt: Date.now() + n, image: blob, seedKey: key };
+      await db.put('items', it); S.items.push(it); done.add(key); n++;
+    } catch (e) { console.warn('peça', m.key, e); }
+  }
+  if (n) { await db.setKV('seeded', [...done]); render(); toast(n === 1 ? '👕 1 peça nova no seu closet' : `👕 ${n} peças novas no seu closet`); }
+}
+
 // ---------------------------------------------------------------- início
 (async function init() {
   await loadAll();
   showTab('closet');
   initAvatar();
+  seedPecas();
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => { });
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
     navigator.serviceWorker.register('sw.js').catch(() => { });

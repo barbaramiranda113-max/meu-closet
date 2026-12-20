@@ -1,8 +1,9 @@
 // Service worker: deixa o app abrir sem internet.
-const VERSION = 'meu-closet-v8';
+const VERSION = 'meu-closet-v9';
 const SHELL = [
   './', 'index.html', 'styles.css', 'manifest.webmanifest',
-  'js/app.js', 'js/avatar.js', 'js/cutout.js', 'js/data.js', 'js/db.js', 'demo/demo.json', ...Array.from({ length: 8 }, (_, i) => `demo/0${i + 1}.webp`),
+  'js/app.js', 'js/avatar.js', 'js/cutout.js', 'js/data.js', 'js/db.js', 'demo/demo.json',
+  ...Array.from({ length: 8 }, (_, i) => `demo/0${i + 1}.webp`),
   'vendor/three.module.min.js',
   'vendor/GLTFLoader.js',
   'vendor/BufferGeometryUtils.js',
