@@ -15,5 +15,22 @@
   "wornCount": 0,
   "lastWorn": null,
   "img": "pecas/camiseta-verde.webp"
+ },
+ {
+  "key": "vestido-verde-azul-1",
+  "name": "Vestido verde e azul",
+  "category": "vestidos",
+  "hex": "#4c6c62",
+  "colorName": "verde",
+  "group": "coloridas",
+  "delicate": false,
+  "lenPct": 40,
+  "fit": "evase",
+  "toe": "esquerda",
+  "mangas": null,
+  "status": "limpa",
+  "wornCount": 0,
+  "lastWorn": null,
+  "img": "pecas/vestido-verde-azul.webp"
  }
 ]

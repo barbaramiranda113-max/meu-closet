@@ -1285,7 +1285,7 @@ export class AvatarView {
       topY = B.yN - 0.004;
       hemY = lerp(B.yC - 0.04, B.yAnkle + 0.005, len);
       ease = 0.011 + (solto ? 0.012 : 0);
-      if (fit === 'evase') cone = { hemY, flare: 0.11 };
+      if (fit === 'evase') cone = { hemY, flare: 0.075 };
     } else { // bottom
       topY = B.yW + 0.012;
       hemY = lerp(B.yC - 0.04, B.yAnkle + 0.005, len);
@@ -1319,7 +1319,9 @@ export class AvatarView {
       if (clampTorso) { uL = Math.max(uL, tx.torso.l - 0.015); uR = Math.min(uR, tx.torso.r + 0.015); if (uR < uL) { uL = tx.torso.l; uR = tx.torso.r; } }
       const rowHalf = (uR - uL) * wNat / 2;
       const bodyHalf = B.extentAt(y, opts) * 1.0;
-      rowX.push(Math.max(rowHalf, bodyHalf, 0.01)); rowUL.push(uL); rowUR.push(uR);
+      // vestido/saia rodado: a foto estendida na cama é bem mais aberta do que a peça vestida — a abertura vem do "cone"
+      const wideCap = (cone && (slot === 'dress' || item.category === 'saias')) ? bodyHalf + 0.02 : Infinity;
+      rowX.push(Math.max(Math.min(rowHalf, wideCap), bodyHalf, 0.01)); rowUL.push(uL); rowUR.push(uR);
     }
     const build = (side) => {
       const pos = [], uv = [], idx = [];
@@ -1373,7 +1375,7 @@ export class AvatarView {
           return { cx: sgn * l.cx, a: l.r + inf, b: l.r * 0.95 + inf };
         }), { segs: 22 }), lin));
       }
-    } else upper(hemY, topY);
+    } else upper(hemY, slot === 'dress' && !tx.hasSleeves ? Math.min(topY, B.yB + 0.012 * k) : topY); // decote: acima do busto a pele aparece
 
     // mangas: braços cobertos com a cor da peça (a foto de peça aberta não "casa" com o braço)
     {
