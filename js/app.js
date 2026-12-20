@@ -930,16 +930,26 @@ async function seedPecas() {
   let list;
   try { list = await (await fetch('pecas/pecas.json', { cache: 'no-cache' })).json(); } catch { return; }
   const done = new Set(await db.getKV('seeded', []));
-  let n = 0;
+  let n = 0, upd = 0;
   for (const m of list) {
-    if (done.has(m.key)) continue;
+    if (done.has(m.key)) {
+      // a Claude corrigiu algo da peça (rev maior): atualiza só os dados, sem mexer em status/uso
+      const ex = S.items.find(i => i.seedKey === m.key);
+      if (ex && (m.rev || 0) > (ex.seedRev || 0)) {
+        const { img, key, rev, status, wornCount, lastWorn, ...rest } = m;
+        Object.assign(ex, rest, { seedRev: rev });
+        try { await db.put('items', ex); upd++; } catch (e) { console.warn(e); }
+      }
+      continue;
+    }
     try {
-      const { img, key, ...rest } = m;
+      const { img, key, rev, ...rest } = m;
       const blob = await (await fetch(img)).blob();
-      const it = { ...rest, id: uid(), createdAt: Date.now() + n, image: blob, seedKey: key };
+      const it = { ...rest, id: uid(), createdAt: Date.now() + n, image: blob, seedKey: key, seedRev: rev || 0 };
       await db.put('items', it); S.items.push(it); done.add(key); n++;
     } catch (e) { console.warn('peça', m.key, e); }
   }
+  if (upd) render();
   if (n) { await db.setKV('seeded', [...done]); render(); toast(n === 1 ? '👕 1 peça nova no seu closet' : `👕 ${n} peças novas no seu closet`); }
 }
 
